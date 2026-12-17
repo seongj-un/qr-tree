@@ -46,14 +46,15 @@ export const SEASON_TRIM_DB: Readonly<Record<Season, number>> = {
 export const seasonLevel = (season: Season): number => dB(SEASON_TRIM_DB[season]);
 
 /**
- * Peak of the trimmed ambience at the speakers, the highest of two Chromium runs
- * (local, 18 s per season; CI, 5 s). The fold and unfold sounds get what is left
- * under the 0.25 cap; remeasure when SEASON_TRIM_DB or the voices change.
+ * Peak of the trimmed ambience at the speakers, the highest of four Chromium runs
+ * (local 18 s and 5 s, CI 5 s twice). The fold and unfold sounds get what is left
+ * under the 0.25 cap; remeasure when SEASON_TRIM_DB or the voices change. Birds and
+ * gusts are random, so a longer run can still find a higher peak.
  */
 export const AMBIENCE_PEAK: Readonly<Record<Season, number>> = {
-  spring: 0.229,
-  summer: 0.194,
-  autumn: 0.149,
+  spring: 0.233,
+  summer: 0.197,
+  autumn: 0.154,
 };
 
 /**
@@ -63,7 +64,7 @@ export const AMBIENCE_PEAK: Readonly<Record<Season, number>> = {
  * the knock plus the season's ambience peak at or under 0.25 (ambience.test.ts).
  */
 export const EFFECT_TRIM_DB: Readonly<Record<Season, number>> = {
-  spring: 6,
+  spring: 5,
   summer: 14,
   autumn: 19,
 };
