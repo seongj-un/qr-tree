@@ -31,7 +31,9 @@ jobs:
 
   e2e:
     name: e2e scan (Chromium, SwiftShader)
-    runs-on: ubuntu-latest
+    # @playwright/test 1.58.2 (Chromium 145, the build used locally) cannot install its
+    # system dependencies on ubuntu-latest (26.04); 24.04 is supported.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
