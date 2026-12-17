@@ -1,0 +1,321 @@
+{
+  "version": 3,
+  "qr": {
+    "ecc": "M",
+    "eccFixed": true,
+    "maxVersion": 10,
+    "maxChars": 200,
+    "exportQuietZone": 4,
+    "viewQuietZone": 4,
+    "defaultUrl": "https://seongj-un.github.io/qr-tree/"
+  },
+  "voxel": {
+    "module": 1,
+    "slabThickness": 0.55,
+    "tileHeight": 0.06,
+    "foldBlockHeight": 0.55,
+    "grassBand": 1,
+    "treeLattice": 60
+  },
+  "tree": {
+    "heightOfSlab": 1.2,
+    "trunkShare": 0.34,
+    "leaderShare": 0.84,
+    "trunkRadius": [1.4, 1.0],
+    "leaderRadius": [0.9, 0.5],
+    "lean": 0.4,
+    "barkBand": 2,
+    "mainBranches": [10, 12],
+    "mainFrom": [0.24, 0.8],
+    "mainElevationDeg": [16, 50],
+    "mainReach": [0.66, 0.98],
+    "branchRadius": [0.75, 0.5],
+    "subPerBranch": [4, 6],
+    "subScale": 0.6,
+    "clusterRadius": [4.2, 5.6],
+    "clusterStretch": 1.3,
+    "clusterHang": 0.5,
+    "curtain": [1, 1],
+    "midClusters": [0.55, 0.8],
+    "shellInner": 0.26,
+    "fill": 0.7,
+    "gapNoise": 0.22,
+    "leafVoxelHeight": 0.72,
+    "envelope": {
+      "radiusOfSlab": 0.54,
+      "bottomShare": 0.11,
+      "widestAt": 0.4,
+      "topRadiusShare": 0.16
+    }
+  },
+  "camera": {
+    "projection": "orthographic",
+    "tree": { "azimuthDeg": -135, "elevationDeg": 30, "fill": 0.94 },
+    "flat": { "azimuthDeg": -90, "elevationDeg": 90, "fill": "N/(N+2*viewQuietZone)" }
+  },
+  "motion": { "foldMs": 400, "unfoldMs": 350, "introMs": 450, "toastMs": 2400 },
+  "light": {
+    "hemisphere": { "sky": "#FFFFFF", "ground": "#D9D1C7", "intensity": 2.3 },
+    "sun": { "color": "#FFFFFF", "intensity": 1.0, "direction": [0.3, 0.8, 0.52] },
+    "receiveShadow": {
+      "tiles": true,
+      "slab": true,
+      "leaves": false,
+      "wood": true,
+      "grass": false,
+      "fallen": true
+    },
+    "shadow": {
+      "mapSize": 2048,
+      "radius": 8,
+      "bias": -0.0004,
+      "normalBias": 0.03,
+      "groundShadowOpacity": 0
+    }
+  },
+  "scene": {
+    "background": "#F3EDE1",
+    "tileLight": "#F2EEE8",
+    "tileDark": "#D7CFC5",
+    "slabSide": "#CBC3B9",
+    "trunk": ["#9A6848", "#7E5236", "#6A432C"],
+    "flatLight": "#FAF7F1",
+    "vignette": "rgba(96, 84, 72, 0.16)",
+    "rain": {
+      "color": "rgba(112, 100, 88, 0.30)",
+      "lengthPx": [36, 96],
+      "per900x700": 90,
+      "speedPxPerSec": 900
+    }
+  },
+  "seasons": {
+    "spring": {
+      "label": "봄",
+      "icon": "blossom",
+      "leafLabel": "꽃 색",
+      "grass": {
+        "blades": ["#BCE86A", "#A2DA52", "#88C842"],
+        "tip": "#EFA0BE",
+        "tipShare": 0.3,
+        "flat": ["#2F7016", "#286A17", "#4D5805"]
+      },
+      "newLeaf": { "color": "#B9DD8A", "share": 0 },
+      "fallen": { "count": 46, "radiusOfSlab": 0.3, "size": [0.7, 1.0] },
+      "particles": { "kind": "none", "count": 0 },
+      "leaf": {
+        "default": "cherry",
+        "options": [
+          {
+            "id": "cherry",
+            "label": "벚꽃",
+            "color": "#E992AE",
+            "shades": ["#FBD3E0", "#F2A7C0", "#DE89A6"],
+            "flat": ["#AB4366", "#AB3B61", "#9F375D"]
+          },
+          {
+            "id": "lilac",
+            "label": "라일락",
+            "color": "#9361BC",
+            "shades": ["#E3C9F5", "#C9A1EA", "#AE84D6"],
+            "flat": ["#754E9C", "#704799", "#684195"]
+          },
+          {
+            "id": "camellia",
+            "label": "동백",
+            "color": "#E2302E",
+            "shades": ["#F9A39C", "#EE7470", "#D65B58"],
+            "flat": ["#B7443C", "#B83B38", "#AD363B"]
+          },
+          {
+            "id": "forsythia",
+            "label": "개나리",
+            "color": "#E8A000",
+            "shades": ["#FBE07A", "#F2C641", "#DDAA25"],
+            "flat": ["#855900", "#855000", "#814900"]
+          },
+          {
+            "id": "hydrangea",
+            "label": "수국",
+            "color": "#3582F2",
+            "shades": ["#C6E0FB", "#93C1F0", "#74A6DD"],
+            "flat": ["#2A63A4", "#255D9F", "#2E5391"]
+          },
+          {
+            "id": "magnolia",
+            "label": "목련",
+            "color": "#D8E1E6",
+            "shades": ["#FFFFFF", "#E6ECF0", "#C9D3DA"],
+            "flat": ["#495F74", "#44586F", "#435262"]
+          }
+        ]
+      }
+    },
+    "summer": {
+      "label": "여름",
+      "icon": "sun",
+      "leafLabel": "잎 색",
+      "grass": {
+        "blades": ["#AEDE58", "#92D044", "#76BE36"],
+        "tip": null,
+        "tipShare": 0,
+        "flat": ["#317729", "#2E702A", "#3F6512"]
+      },
+      "newLeaf": null,
+      "fallen": { "count": 16, "radiusOfSlab": 0.26, "size": [0.6, 0.9] },
+      "particles": { "kind": "none", "count": 0 },
+      "leaf": {
+        "default": "green",
+        "options": [
+          {
+            "id": "green",
+            "label": "초록",
+            "color": "#4FB33A",
+            "shades": ["#9BD46F", "#6DB84E", "#4F9A3A"],
+            "flat": ["#337729", "#2C7029", "#2B6A1A"]
+          },
+          {
+            "id": "deep",
+            "label": "진초록",
+            "color": "#2E8A3E",
+            "shades": ["#6EAF5E", "#4A9246", "#357735"],
+            "flat": ["#36743E", "#356C3C", "#2D6732"]
+          },
+          {
+            "id": "lime",
+            "label": "연두",
+            "color": "#9BCB2A",
+            "shades": ["#CBE68A", "#A8D35E", "#8AB845"],
+            "flat": ["#4E7300", "#476C07", "#436500"]
+          },
+          {
+            "id": "teal",
+            "label": "청록",
+            "color": "#18A487",
+            "shades": ["#84CDB4", "#4FAF92", "#378F77"],
+            "flat": ["#1C7863", "#1B705E", "#046F5C"]
+          },
+          {
+            "id": "olive",
+            "label": "올리브",
+            "color": "#9B9B22",
+            "shades": ["#C2C46E", "#A3A64C", "#878A36"],
+            "flat": ["#696817", "#62621A", "#5E5D00"]
+          }
+        ]
+      }
+    },
+    "autumn": {
+      "label": "가을",
+      "icon": "rain",
+      "leafLabel": "잎 색",
+      "grass": {
+        "blades": ["#FFDA5A", "#F4C640", "#E2AE2E"],
+        "tip": null,
+        "tipShare": 0,
+        "flat": ["#676600", "#5B6008", "#665500"]
+      },
+      "newLeaf": null,
+      "fallen": { "count": 60, "radiusOfSlab": 0.32, "size": [0.7, 1.0] },
+      "particles": { "kind": "rain", "count": 90 },
+      "leaf": {
+        "default": "orange",
+        "options": [
+          {
+            "id": "orange",
+            "label": "주황",
+            "color": "#F08A16",
+            "shades": ["#FBCB5C", "#F29A3A", "#E07E2E"],
+            "flat": ["#A55300", "#A8490E", "#AC3C2A"]
+          },
+          {
+            "id": "red",
+            "label": "빨강",
+            "color": "#E0412A",
+            "shades": ["#F28A66", "#E2563C", "#C2412E"],
+            "flat": ["#AE4E1E", "#B6412C", "#AB3B34"]
+          },
+          {
+            "id": "yellow",
+            "label": "노랑",
+            "color": "#F2B700",
+            "shades": ["#FBDB6A", "#F2C23E", "#DDA52A"],
+            "flat": ["#895C00", "#815600", "#7F4E00"]
+          },
+          {
+            "id": "brown",
+            "label": "갈색",
+            "color": "#B6642A",
+            "shades": ["#DDA470", "#C27F4A", "#A3653A"],
+            "flat": ["#905627", "#8A4F28", "#7F4A2A"]
+          },
+          {
+            "id": "crimson",
+            "label": "자주",
+            "color": "#B8335F",
+            "shades": ["#D9819C", "#B94B6E", "#9A3A5A"],
+            "flat": ["#AA4860", "#A4425F", "#973E58"]
+          }
+        ]
+      }
+    }
+  },
+  "flatContrast": {
+    "light": "#FAF7F1",
+    "pageBackground": "#F3EDE1",
+    "minimum": 4.5,
+    "greyBand": [0, 6, 12],
+    "bandTop": { "spring": 92, "summer": 99, "autumn": 95 },
+    "maxGreySpread": 16
+  },
+  "ui": {
+    "font": {
+      "family": "Pretendard Variable",
+      "file": "PretendardVariable.woff2",
+      "license": "OFL-1.1"
+    },
+    "color": {
+      "bg": "#F3EDE1",
+      "field": "#FFF9F2",
+      "fieldBorder": "#8E8276",
+      "tab": "#F9F4EA",
+      "tabHover": "#F1E8DB",
+      "tabActive": "#EADBC8",
+      "ink": "#2A231D",
+      "ink2": "#5F5348",
+      "ink3": "#776A5F",
+      "pill": "#F8F1E7",
+      "pillBorder": "#E2D6C7",
+      "accent": "#B05E28",
+      "accentHover": "#9A5020",
+      "onAccent": "#FFFFFF",
+      "danger": "#B42318",
+      "dangerTint": "#FBEAE5",
+      "dangerBorder": "#F0C5BC",
+      "popover": "#FFFCF8",
+      "popoverBorder": "#E6DCCF",
+      "statusPill": "#2A231D",
+      "onStatusPill": "#FFFFFF",
+      "statusIcon": "#F2C08F"
+    },
+    "radius": { "control": 12, "pill": 999, "dot": 999, "popover": 14 },
+    "size": {
+      "control": 52,
+      "controlMobile": 48,
+      "dot": 30,
+      "dotMobile": 32,
+      "dotGap": 10,
+      "clusterWidth": 640,
+      "pill": 34,
+      "pillHit": 44,
+      "dotHit": 44
+    },
+    "space": [4, 8, 12, 16, 20, 24, 32, 40],
+    "type": {
+      "input": { "size": 17, "weight": 500, "line": 24 },
+      "tab": { "size": 15, "weight": 500, "activeWeight": 650, "line": 20 },
+      "pill": { "size": 13, "weight": 500, "line": 18 },
+      "menu": { "size": 15, "weight": 500, "line": 20 },
+      "wordmark": { "size": 15, "weight": 650, "line": 20 }
+    }
+  }
+}

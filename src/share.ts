@@ -1,7 +1,9 @@
 import { normalizeLink } from './link';
+import { PALETTE } from './theme/palette';
 import { defaultColor, DEFAULT_SEASON, isColorOf, isSeason, type Season } from './theme/seasons';
 
-export const DEFAULT_LINK = 'https://github.com/seongj-un/qr-tree';
+/** The design's default link: the app itself. */
+export const DEFAULT_LINK = PALETTE.qr.defaultUrl;
 
 export interface ShareState {
   url: string;
