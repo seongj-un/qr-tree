@@ -1,8 +1,8 @@
 import { expect, type Page } from '@playwright/test';
 import jsQR from 'jsqr';
 import { PNG } from 'pngjs';
-import { checkPalette, flatQrColors, type PaletteReport } from '../src/testing/palette-check';
-import { getPalette, type Palette } from '../src/theme/palette';
+import { checkPalette, type PaletteReport } from '../src/testing/palette-check';
+import { flatScreenColors, type Season } from '../src/theme/palette';
 
 export const scene = (page: Page) => page.locator('#scene');
 export const toggle = (page: Page) => page.locator('#mode-toggle');
@@ -55,15 +55,15 @@ export function decode(png: PNG): string | null {
 }
 
 /**
- * Pixels of a capture that are not exactly a flat QR color of `palette` (see
- * checkPalette). In QR mode this must be 0.
+ * Pixels of a capture that are not exactly a flat QR color of one season and color
+ * (see checkPalette). In QR mode this must be 0.
  */
-export function offPalette(png: PNG, palette: Palette = getPalette()): PaletteReport {
-  return checkPalette(png.data, flatQrColors(palette));
+export function offPalette(png: PNG, season: Season = 'spring', color = 'cherry'): PaletteReport {
+  return checkPalette(png.data, flatScreenColors(season, color));
 }
 
 /** Fail with the off colors in the message, so a failure says what was left on the cells. */
-export function expectOnlyPalette(png: PNG, palette: Palette = getPalette()): void {
-  const report = offPalette(png, palette);
+export function expectOnlyPalette(png: PNG, season: Season = 'spring', color = 'cherry'): void {
+  const report = offPalette(png, season, color);
   expect(report.off, `off-palette pixels: ${report.samples.join(', ')}`).toBe(0);
 }

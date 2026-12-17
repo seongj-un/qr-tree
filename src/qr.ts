@@ -2,14 +2,16 @@ import qrcode from 'qrcode-generator';
 
 export type EcLevel = 'L' | 'M' | 'Q' | 'H';
 
-/** Strongest first. Text that does not fit at H falls back to Q, then M, then L. */
-export const EC_LEVELS: readonly EcLevel[] = ['H', 'Q', 'M', 'L'];
-
 /**
- * Byte-mode capacity of a version 40 symbol per level (ISO/IEC 18004 table 7).
- * The text is always written as one byte-mode segment, so these are exact limits.
+ * Fixed at M, versions 1-10, links of 200 characters at most: the same code the
+ * reference reel shows (design palette `qr`). Every link the app accepts fits.
  */
-export const MAX_BYTES: Readonly<Record<EcLevel, number>> = { H: 1273, Q: 1663, M: 2331, L: 2953 };
+export const EC_LEVEL: EcLevel = 'M';
+export const MAX_VERSION = 10;
+export const MAX_LINK_CHARS = 200;
+
+/** Byte-mode capacity of a version 10 symbol at level M (ISO/IEC 18004 table 7). */
+export const MAX_BYTES = 213;
 
 /** Width of the light border every QR reader expects, in modules. */
 export const QUIET_ZONE = 4;
@@ -31,14 +33,8 @@ export function utf8Length(text: string): number {
   return encoder.encode(text).length;
 }
 
-/** The strongest level the text fits at, or null when it does not fit at L. */
-export function pickLevel(text: string): EcLevel | null {
-  const bytes = utf8Length(text);
-  return EC_LEVELS.find((level) => bytes <= MAX_BYTES[level]) ?? null;
-}
-
 export function fitsInQr(text: string): boolean {
-  return pickLevel(text) !== null;
+  return utf8Length(text) <= MAX_BYTES;
 }
 
 /**
@@ -52,21 +48,22 @@ function toByteString(text: string): string {
 }
 
 export function encodeQr(text: string): QrResult {
-  const level = pickLevel(text);
-  if (level === null) return { ok: false, reason: 'too-long' };
+  if (!fitsInQr(text)) return { ok: false, reason: 'too-long' };
 
-  const code = qrcode(0, level);
+  const code = qrcode(0, EC_LEVEL);
   code.addData(toByteString(text), 'Byte');
   code.make();
 
   const size = code.getModuleCount();
+  const version = (size - 17) / 4;
+  if (version > MAX_VERSION) return { ok: false, reason: 'too-long' };
   const modules = new Uint8Array(size * size);
   for (let row = 0; row < size; row++) {
     for (let col = 0; col < size; col++) {
       modules[row * size + col] = code.isDark(row, col) ? 1 : 0;
     }
   }
-  return { ok: true, qr: { size, version: (size - 17) / 4, ecLevel: level, modules } };
+  return { ok: true, qr: { size, version, ecLevel: EC_LEVEL, modules } };
 }
 
 export function isDark(qr: QrMatrix, row: number, col: number): boolean {

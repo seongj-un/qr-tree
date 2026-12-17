@@ -1,59 +1,59 @@
 import { describe, expect, it } from 'vitest';
-import { encodeQr } from '../qr';
-import { getPalette, hexToRgb, type Hex, type Palette } from '../theme/palette';
-import { checkPalette, flatQrColors } from './palette-check';
-import { rasterize } from './raster';
+import { flatScreenColors, hexToRgb, PALETTE } from '../theme/palette';
+import { checkPalette } from './palette-check';
+import { rasterLink } from './raster';
 
-const palette = getPalette();
+const colors = flatScreenColors('spring', 'cherry');
 
-function image(colors: [number, number, number][]): Uint8ClampedArray {
-  const data = new Uint8ClampedArray(colors.length * 4);
-  colors.forEach(([r, g, b], i) => data.set([r, g, b, 255], i * 4));
+function image(pixels: [number, number, number][]): Uint8ClampedArray {
+  const data = new Uint8ClampedArray(pixels.length * 4);
+  pixels.forEach(([r, g, b], i) => data.set([r, g, b, 255], i * 4));
   return data;
 }
 
 describe('checkPalette', () => {
+  it('allows light modules, the background and the six dark tones of one combination', () => {
+    expect(colors).toHaveLength(8);
+    expect(new Set(colors).size).toBe(8);
+  });
+
   it('passes a QR drawn in exactly the palette colors', () => {
-    const result = encodeQr('https://example.com/');
-    if (!result.ok) throw new Error('did not encode');
-    const { data } = rasterize(result.qr, palette.ground, 3);
-    expect(checkPalette(data, flatQrColors(palette))).toMatchObject({ off: 0 });
+    const { data } = rasterLink(
+      PALETTE.qr.defaultUrl,
+      'spring',
+      'cherry',
+      PALETTE.scene.background,
+      3,
+    );
+    expect(checkPalette(data, colors)).toMatchObject({ off: 0 });
   });
 
   it('counts a color one step off as off', () => {
-    const [r, g, b] = hexToRgb(palette.ground.light);
-    const report = checkPalette(
-      image([hexToRgb(palette.ground.dark), [r, g, b - 1]]),
-      flatQrColors(palette),
-    );
+    const [r, g, b] = hexToRgb(PALETTE.scene.flatLight);
+    const report = checkPalette(image([hexToRgb(colors[2] ?? '#000000'), [r, g, b - 1]]), colors);
     expect(report.off).toBe(1);
     expect(report.samples).toEqual([`${r},${g},${b - 1} x 1`]);
   });
 
   it('counts a blend of two palette colors as off', () => {
-    const dark = hexToRgb(palette.ground.dark);
-    const light = hexToRgb(palette.ground.light);
+    const dark = hexToRgb(colors[5] ?? '#000000');
+    const light = hexToRgb(PALETTE.scene.flatLight);
     const mid = dark.map((c, i) => Math.round((c + (light[i] ?? 0)) / 2)) as [
       number,
       number,
       number,
     ];
-    expect(checkPalette(image([dark, mid, light]), flatQrColors(palette)).off).toBe(1);
+    expect(checkPalette(image([dark, mid, light]), colors).off).toBe(1);
   });
 
-  it('counts the lit light cell Momus measured with the flat shading removed', () => {
-    expect(checkPalette(image([[252, 250, 242]]), flatQrColors(palette)).off).toBe(1);
+  it('counts a lit light cell (light and shadow left on the flat QR) as off', () => {
+    expect(checkPalette(image([[252, 250, 242]]), colors).off).toBe(1);
   });
 
-  it('takes any palette, so seasonal palettes can reuse it', () => {
-    const autumn: Palette = {
-      ...palette,
-      background: '#f0e6d8' as Hex,
-      ground: { dark: '#2a1f17', light: '#fbf4e8', quiet: '#fbf4e8' },
-    };
-    const colors = flatQrColors(autumn);
-    expect(colors).toEqual(['#2a1f17', '#fbf4e8', '#fbf4e8', '#f0e6d8']);
-    expect(checkPalette(image([hexToRgb('#f0e6d8')]), colors).off).toBe(0);
-    expect(checkPalette(image([hexToRgb(palette.background)]), colors).off).toBe(1);
+  it('rejects the dark tones of another color of the same season', () => {
+    const lilac = flatScreenColors('spring', 'lilac');
+    const lilacOnly = lilac.filter((hex) => !colors.includes(hex));
+    expect(lilacOnly).toHaveLength(3);
+    expect(checkPalette(image(lilacOnly.map(hexToRgb)), colors).off).toBe(3);
   });
 });

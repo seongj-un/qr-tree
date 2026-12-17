@@ -1,8 +1,9 @@
+import { flatColorAt, type Cells } from '../cells';
 import type { QrMatrix } from '../qr';
-import { hexToRgb, type Hex } from '../theme/palette';
+import { hexToRgb, PALETTE, type FlatColors, type Hex } from '../theme/palette';
 
 /** Quiet zone of the exported image, in modules (palette.json `qr.exportQuietZone`). */
-export const EXPORT_QUIET_ZONE = 4;
+export const EXPORT_QUIET_ZONE = PALETTE.qr.exportQuietZone;
 /** The image aims at about this many pixels per side. */
 export const EXPORT_TARGET_PX = 1024;
 /** Smallest module, in pixels, so a dense code still prints and scans. */
@@ -32,6 +33,15 @@ export function exportModulePx(size: number, quietZone = EXPORT_QUIET_ZONE): num
   return Math.max(EXPORT_MIN_MODULE_PX, Math.round(EXPORT_TARGET_PX / (size + quietZone * 2)));
 }
 
+/** The design's module colors (grass and leaf tones) for the image of one combination. */
+export function cellImageColors(cells: Cells, flat: FlatColors, quiet: Hex): QrImageColors {
+  return {
+    light: flat.light,
+    quiet,
+    dark: (row, col) => flatColorAt(cells, row * cells.size + col, flat),
+  };
+}
+
 /**
  * The flat QR as RGBA pixels, upright (row 0 on top, not mirrored, not rotated),
  * whatever angle the screen shows it at. Pure, so tests decode exactly these pixels.
@@ -40,8 +50,8 @@ export function qrImagePixels(
   qr: QrMatrix,
   colors: QrImageColors,
   quietZone = EXPORT_QUIET_ZONE,
+  modulePx = exportModulePx(qr.size, quietZone),
 ): QrImage {
-  const modulePx = exportModulePx(qr.size, quietZone);
   const cells = qr.size + quietZone * 2;
   const width = cells * modulePx;
   const data = new Uint8ClampedArray(width * width * 4);
