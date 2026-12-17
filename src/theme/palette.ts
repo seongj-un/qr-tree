@@ -4,7 +4,8 @@
  * (`~/work/design/qr-tree/palette.json`); to update it, copy the new file over it.
  * Everything else reads it through the types and helpers below.
  */
-import data from './palette.json';
+// The attribute lets plain Node ESM (Playwright loading e2e helpers) import it too.
+import data from './palette.json' with { type: 'json' };
 
 export type Hex = `#${string}`;
 export type Season = 'spring' | 'summer' | 'autumn';
