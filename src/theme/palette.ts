@@ -28,7 +28,10 @@ export interface SeasonPalette {
   /** Accessible name of the color group ("꽃 색" or "잎 색"). */
   leafLabel: string;
   grass: {
+    /** Lower part of a blade. */
     blades: Triple<Hex>;
+    /** Blade tips: one step lighter green, or `tip` on spring's pink-tipped blades. */
+    tipLight: Hex;
     tip: Hex | null;
     tipShare: number;
     /** Flat QR: grass modules (finder patterns and the edge band), by tone 0-2. */
@@ -56,7 +59,22 @@ export interface DesignPalette {
     grassBand: number;
     treeLattice: number;
   };
-  tree: { leafVoxelHeight: number };
+  /** Grass blades on grass modules (design handoff, ground and grass; palette version 6). */
+  grass: {
+    perModule: readonly [number, number];
+    height: readonly [number, number];
+    width: readonly [number, number];
+    spread: number;
+    lean: readonly [number, number];
+    tipFrom: number;
+    flatten: number;
+    albedo: number;
+  };
+  tree: {
+    leafVoxelHeight: number;
+    /** Leaf cards; the fallen leaves share their lighting. */
+    leaf: { flatten: number; albedo: number };
+  };
   camera: {
     tree: { azimuthDeg: number; elevationDeg: number; fill: number };
     flat: { azimuthDeg: number; elevationDeg: number };

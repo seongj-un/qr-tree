@@ -17,6 +17,16 @@
     "grassBand": 1,
     "treeLattice": 60
   },
+  "grass": {
+    "perModule": [7, 9],
+    "height": [0.5, 1.1],
+    "width": [0.34, 0.48],
+    "spread": 0.6,
+    "lean": [0.22, 0.55],
+    "tipFrom": 0.4,
+    "flatten": 0.6,
+    "albedo": 1.0
+  },
   "tree": {
     "heightOfSlab": 1.2,
     "trunkShare": 0.34,
@@ -41,6 +51,7 @@
     "fill": 0.7,
     "gapNoise": 0.22,
     "leafVoxelHeight": 0.72,
+    "leaf": { "flatten": 0.75, "albedo": 1.1 },
     "envelope": {
       "radiusOfSlab": 0.54,
       "bottomShare": 0.11,
@@ -94,8 +105,9 @@
       "icon": "blossom",
       "leafLabel": "꽃 색",
       "grass": {
-        "blades": ["#BCE86A", "#A2DA52", "#88C842"],
-        "tip": "#EFA0BE",
+        "blades": ["#7ECE3E", "#70C238", "#8CD84C"],
+        "tipLight": "#B4E06A",
+        "tip": "#F0A2BC",
         "tipShare": 0.3,
         "flat": ["#2F7016", "#286A17", "#4D5805"]
       },
@@ -155,7 +167,8 @@
       "icon": "sun",
       "leafLabel": "잎 색",
       "grass": {
-        "blades": ["#AEDE58", "#92D044", "#76BE36"],
+        "blades": ["#6CB43A", "#62AA34", "#78BC44"],
+        "tipLight": "#98CC5A",
         "tip": null,
         "tipShare": 0,
         "flat": ["#317729", "#2E702A", "#3F6512"]
@@ -209,7 +222,8 @@
       "icon": "rain",
       "leafLabel": "잎 색",
       "grass": {
-        "blades": ["#FFDA5A", "#F4C640", "#E2AE2E"],
+        "blades": ["#DDA634", "#D49A2C", "#E4B23E"],
+        "tipLight": "#EAC458",
         "tip": null,
         "tipShare": 0,
         "flat": ["#676600", "#5B6008", "#665500"]
