@@ -300,6 +300,7 @@ test('the ambience plays each season near the design level, and stops when hidde
 /**
  * The loudness check in Chromium over a window of more than 30 s per season, to confirm
  * the Node offline measurement (src/audio/loudness.test.ts) that set the trims. The
+ * ceiling holds the ambience under AMBIENCE_PEAK whatever the random voices do. The
  * loudest a press can add is the knock, a full-scale sine at the effect level through
  * the master gain; the rustle peaks lower (checked offline).
  */
@@ -317,12 +318,13 @@ for (const season of ['spring', 'summer', 'autumn'] as const) {
     const level = await measure(page, 44);
     const knock = AMBIENCE.masterGain * effectLevel(season);
     console.log(
-      `${season} ambience over 32 s: ${JSON.stringify(level)}, offline peak ${AMBIENCE_PEAK[season]}, knock ${knock.toFixed(4)}`,
+      `${season} ambience over 32 s: ${JSON.stringify(level)}, ceiling ${AMBIENCE_PEAK[season]}, knock ${knock.toFixed(4)}`,
     );
     testInfo.annotations.push({ type: 'ambience', description: JSON.stringify(level) });
     expect(level.state).toBe('running');
     expect(level.rmsDb).toBeGreaterThan(-32);
     expect(level.rmsDb).toBeLessThan(-28);
+    expect(level.peak).toBeLessThanOrEqual(AMBIENCE_PEAK[season]);
     expect(level.peak + knock).toBeLessThanOrEqual(0.25);
   });
 }
