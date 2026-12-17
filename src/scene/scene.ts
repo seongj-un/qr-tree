@@ -12,7 +12,6 @@ import {
 } from 'three';
 import { classifyModules, type Cells } from '../cells';
 import type { QrMatrix } from '../qr';
-import type { TreeModel } from '../tree/types';
 import { flatColors, leafOption, PALETTE, type Season } from '../theme/palette';
 import { Board } from './board';
 import {
@@ -38,6 +37,7 @@ import {
   type Mode,
 } from './timeline';
 import { envelopePoints, TreeMesh } from './tree-mesh';
+import type { TreeInstances } from './tree-instances';
 import { createTreeSource, type TreeSource } from './tree-source';
 
 export type { Mode } from './timeline';
@@ -196,15 +196,10 @@ export class QrTreeScene {
     this.unsettle();
   }
 
-  private onTree(url: string, model: TreeModel): void {
+  private onTree(url: string, grown: TreeInstances): void {
     const content = this.content;
     if (this.disposed || !content || content.url !== url || content.tree) return;
-    const tree = new TreeMesh(
-      model,
-      content.cells,
-      url,
-      leafOption(this.style.season, this.style.color).shades,
-    );
+    const tree = new TreeMesh(grown, leafOption(this.style.season, this.style.color).shades);
     content.tree = tree;
     content.treePoints = new Float32Array([
       ...content.board.framePoints(GRASS_TOP),
@@ -380,7 +375,7 @@ export class QrTreeScene {
       flatPoints: new Float32Array(flatPoints),
     };
     this.fitLight(cells.size);
-    this.treeSource.request(url, (model) => this.onTree(url, model));
+    this.treeSource.request(url, cells, (grown) => this.onTree(url, grown));
   }
 
   private restyle(style: SceneStyle): void {

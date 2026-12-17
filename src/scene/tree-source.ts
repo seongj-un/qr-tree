@@ -1,57 +1,69 @@
 /**
- * Where trees come from: a module worker when the browser has one, else the main thread
- * after a frame (so the ground is drawn first). Only the newest request is answered;
- * an older one still running is dropped when it finishes.
+ * Where trees come from: a module worker when the browser has one (the tree is grown and
+ * laid out there), else the main thread after a frame (so the ground is drawn first). Only
+ * the newest request is answered; an older one still running is dropped when it finishes.
  */
+import type { Cells } from '../cells';
 import { generateTree } from '../tree/generate';
-import type { TreeModel } from '../tree/types';
+import type { TreeRequest } from '../tree/tree.worker';
+import { prepareTree, type TreeInstances } from './tree-instances';
 
 export interface TreeSource {
-  /** Calls `done` with the tree for `link`, unless another request comes first. */
-  request(link: string, done: (model: TreeModel) => void): void;
+  /** Calls `done` with the tree for `link` on `cells`, unless another request comes first. */
+  request(link: string, cells: Cells, done: (tree: TreeInstances) => void): void;
   dispose(): void;
+}
+
+/** Grows and lays out the tree on the calling thread (the worker's job, for the fallback). */
+export function growHere(link: string, cells: Cells): TreeInstances {
+  return prepareTree(generateTree(link), cells, link);
 }
 
 export function createTreeSource(): TreeSource {
   let latest = 0;
-  let waiting: ((model: TreeModel) => void) | null = null;
+  let waiting: ((tree: TreeInstances) => void) | null = null;
+  let pending: { link: string; cells: Cells } | null = null;
   let worker: Worker | null = null;
+  const local = (id: number, link: string, cells: Cells): void => {
+    setTimeout(() => {
+      if (id !== latest || !waiting) return;
+      const done = waiting;
+      waiting = null;
+      done(growHere(link, cells));
+    }, 16);
+  };
   try {
     worker = new Worker(new URL('../tree/tree.worker.ts', import.meta.url), { type: 'module' });
-    worker.onmessage = (event: MessageEvent<{ id: number; model: TreeModel }>) => {
+    worker.onmessage = (event: MessageEvent<{ id: number; tree: TreeInstances }>) => {
       if (event.data.id !== latest || !waiting) return;
       const done = waiting;
       waiting = null;
-      done(event.data.model);
+      done(event.data.tree);
     };
     // A worker that cannot load (blocked script, old browser) falls back to the main thread.
     worker.onerror = () => {
       worker?.terminate();
       worker = null;
-      if (waiting) local(latest, pendingLink);
+      if (waiting && pending) local(latest, pending.link, pending.cells);
     };
   } catch {
     worker = null;
   }
-  let pendingLink = '';
-  const local = (id: number, link: string): void => {
-    setTimeout(() => {
-      if (id !== latest || !waiting) return;
-      const done = waiting;
-      waiting = null;
-      done(generateTree(link));
-    }, 16);
-  };
   return {
-    request(link, done) {
+    request(link, cells, done) {
       latest += 1;
       waiting = done;
-      pendingLink = link;
-      if (worker) worker.postMessage({ id: latest, link });
-      else local(latest, link);
+      pending = { link, cells };
+      if (worker) {
+        const message: TreeRequest = { id: latest, link, size: cells.size, kind: cells.kind };
+        worker.postMessage(message);
+      } else {
+        local(latest, link, cells);
+      }
     },
     dispose() {
       waiting = null;
+      pending = null;
       worker?.terminate();
       worker = null;
     },
