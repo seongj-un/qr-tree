@@ -50,7 +50,13 @@ export function mountShareMenu(options: ShareMenuOptions): void {
   const onOutside = (event: PointerEvent): void => {
     const target = event.target;
     if (target instanceof Node && (menu?.contains(target) || button.contains(target))) return;
-    close(true);
+    close(false);
+    // The press itself moves focus next (to what was pressed, or to the page): give it
+    // back to the button afterwards unless another control took it.
+    window.setTimeout(() => {
+      const active = document.activeElement;
+      if (active === null || active === document.body) button.focus({ preventScroll: true });
+    }, 0);
   };
 
   const open = (focus: 'first' | 'last'): void => {

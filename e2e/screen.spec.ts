@@ -82,8 +82,8 @@ test('the link field plants on Enter, and shows errors without touching the tree
   const problems = watchProblems(page);
   await openLink(page, scanCase('short').input);
   const input = linkInput(page);
-  const before = `#u=${encodeURIComponent('https://qr.io/')}&s=spring&c=cherry`;
-  expect(await hash(page)).toBe(before);
+  // Opening a link does not rewrite the address; only planting or a style change does.
+  const before = await hash(page);
 
   // Invalid: error pill tied to the field, focus stays, the tree and the hash do not change.
   await input.fill('나무 심는 날');

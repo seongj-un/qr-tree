@@ -52,8 +52,19 @@ export async function turn(page: Page, touch = false): Promise<void> {
   else await stage(page).click();
 }
 
+/**
+ * The canvas as the screen shows it. On wide screens the logo sits over the stage's
+ * top-left corner (design), outside the code and its quiet zone; it is hidden for the
+ * capture so the palette check sees only what the scene drew.
+ */
 export async function capture(page: Page, which = canvas(page)): Promise<PNG> {
-  return PNG.sync.read(await which.screenshot());
+  const brand = page.locator('#brand');
+  await brand.evaluate((el) => (el.style.visibility = 'hidden'));
+  try {
+    return PNG.sync.read(await which.screenshot());
+  } finally {
+    await brand.evaluate((el) => (el.style.visibility = ''));
+  }
 }
 
 /** Decode the QR code in a captured image. Inverted codes do not count. */

@@ -185,6 +185,9 @@ export class QrTreeScene {
 
   setMode(mode: Mode): void {
     this.timeline.set(mode, this.options.reducedMotion());
+    // An immediate switch (reduced motion) never steps the timeline: place the parts now,
+    // or the flat camera looks down on a standing tree.
+    this.applyT();
     this.unsettle();
   }
 
