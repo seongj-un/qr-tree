@@ -19,5 +19,6 @@ test('without WebGL the flat QR is drawn in 2D, decodes and follows a new link',
   await expect(async () => {
     expect(decode(await capture(page))).toBe('https://example.com/fallback');
   }).toPass();
-  expect(problems).toEqual([]);
+  // three.js logs why it could not create the context; that is the case under test.
+  expect(problems.filter((p) => !p.includes('THREE.WebGLRenderer'))).toEqual([]);
 });

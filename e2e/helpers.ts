@@ -31,9 +31,15 @@ export async function openLink(page: Page, link: string): Promise<void> {
   await waitIdle(page, 'tree');
 }
 
+/**
+ * SwiftShader draws in software: a version 40 code (34k ground blocks) takes seconds
+ * per frame, so allow far more than the 1.6 s transition.
+ */
+const IDLE_TIMEOUT = 90_000;
+
 export async function waitIdle(page: Page, mode: 'tree' | 'qr'): Promise<void> {
   await expect(scene(page)).toHaveAttribute('data-mode', mode);
-  await expect(scene(page)).toHaveAttribute('data-state', 'idle');
+  await expect(scene(page)).toHaveAttribute('data-state', 'idle', { timeout: IDLE_TIMEOUT });
 }
 
 export async function capture(page: Page): Promise<PNG> {
