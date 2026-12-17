@@ -1,0 +1,47 @@
+import { defineConfig, type Plugin } from 'vitest/config';
+
+/**
+ * Content-Security-Policy for the built page. `connect-src 'none'` makes the
+ * "the link never leaves the browser" rule enforced by the browser, not just by us.
+ * Build only: the dev server needs inline styles and a websocket for HMR.
+ */
+const CSP = [
+  "default-src 'none'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "img-src 'self' data: blob:",
+  "connect-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "object-src 'none'",
+].join('; ');
+
+function contentSecurityPolicy(): Plugin {
+  return {
+    name: 'qr-tree-csp',
+    apply: 'build',
+    transformIndexHtml: () => [
+      {
+        tag: 'meta',
+        attrs: { 'http-equiv': 'Content-Security-Policy', content: CSP },
+        injectTo: 'head-prepend',
+      },
+    ],
+  };
+}
+
+export default defineConfig({
+  // Served from https://seongj-un.github.io/qr-tree/
+  base: '/qr-tree/',
+  plugins: [contentSecurityPolicy()],
+  build: {
+    target: 'es2022',
+    sourcemap: true,
+    // three.js alone is about 550 kB minified (145 kB gzip); the app is the rest.
+    chunkSizeWarningLimit: 700,
+  },
+  test: {
+    include: ['src/**/*.test.ts'],
+    environment: 'node',
+  },
+});
