@@ -291,7 +291,7 @@ describe('ambience', () => {
     expect(made.filter((n) => n.outputs.size > 0)).toEqual([]);
   });
 
-  it('chirps in spring: 2.8 to 4.2 kHz at -24 dB, a burst every 5-11 s', () => {
+  it('chirps in spring: 2.8 to 4.2 kHz at -28 dB, a burst every 5-11 s', () => {
     const { ambience, ctx, clock } = setup('spring');
     ambience.setEnabled(true);
     clock.advance(60_000);
@@ -330,8 +330,11 @@ describe('ambience', () => {
   });
 
   it('uses the levels from the design', () => {
-    expect(LEVELS.springWind).toBeCloseTo(0.0316, 4);
-    expect(LEVELS.springBird).toBeCloseTo(0.0631, 4);
+    // Version 6 starting values: spring wind -25 dB, birds -28, summer floor -27, leaves -34.
+    expect(LEVELS.springWind).toBeCloseTo(0.0562, 4);
+    expect(LEVELS.springBird).toBeCloseTo(0.0398, 4);
+    expect(LEVELS.summerFloor).toBeCloseTo(0.0447, 4);
+    expect(LEVELS.summerLeaves).toBeCloseTo(0.02, 4);
     expect(LEVELS.summerInsects).toBeCloseTo(0.0158, 4);
     expect(LEVELS.autumnDrop).toBeCloseTo(0.02, 4);
     expect(AMBIENCE).toMatchObject({
@@ -376,7 +379,7 @@ describe('ambience', () => {
   );
 
   it('raises each season bus by its measured trim, and only the bus', async () => {
-    expect(SEASON_TRIM_DB).toEqual({ spring: 22, summer: 31, autumn: 26 });
+    expect(SEASON_TRIM_DB).toEqual({ spring: 21, summer: 24, autumn: 26 });
     for (const season of SEASONS) {
       const { ambience, buses, master, clock } = setup(season);
       ambience.setEnabled(true);
