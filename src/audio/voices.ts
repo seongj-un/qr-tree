@@ -64,7 +64,7 @@ export const AMBIENCE_PEAK: Readonly<Record<Season, number>> = {
  * the knock plus the season's ambience peak at or under 0.25 (ambience.test.ts).
  */
 export const EFFECT_TRIM_DB: Readonly<Record<Season, number>> = {
-  spring: 5,
+  spring: 4,
   summer: 14,
   autumn: 19,
 };
