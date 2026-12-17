@@ -84,6 +84,33 @@ test('a second press mid-transition turns back to the tree, then QR still decode
   expectOnlyPalette(png);
 });
 
+test('a pixel ratio change alone redraws the flat QR at the new resolution', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop-1440', 'one viewport is enough');
+  const link = scanCase('query');
+  await openLink(page, link.input);
+  await toggle(page).click();
+  await waitIdle(page, 'qr');
+  const ratio = () =>
+    canvas(page).evaluate((c: HTMLCanvasElement) => c.width / Math.round(c.clientWidth));
+  expect(await ratio()).toBe(1);
+
+  // Same CSS size, new scale: what moving the window to a 2x monitor does.
+  const viewport = page.viewportSize();
+  if (!viewport) throw new Error('no viewport');
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setDeviceMetricsOverride', {
+    width: viewport.width,
+    height: viewport.height,
+    deviceScaleFactor: 2,
+    mobile: false,
+  });
+  await expect.poll(ratio, { timeout: 30_000 }).toBe(2);
+  await expect(scene(page)).toHaveAttribute('data-state', 'idle');
+  expect(decode(await capture(page))).toBe(link.expected);
+});
+
 test('reduced motion switches without the animation', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const link = scanCase('short');

@@ -23,6 +23,7 @@ import {
   type View,
 } from './camera';
 import { buildGround, type Ground } from './ground';
+import { watchPixelRatio } from './pixel-ratio';
 import { TransitionState, type Mode } from './transition';
 import { TreeMesh } from './tree-mesh';
 
@@ -69,6 +70,7 @@ export class QrTreeScene {
   /** A change is waiting for its final frame before the scene reports idle. */
   private settling = false;
   private readonly resizeObserver: ResizeObserver;
+  private readonly unwatchPixelRatio: () => void;
   private disposed = false;
 
   /** Throws when WebGL is unavailable; callers fall back to the 2D view. */
@@ -95,6 +97,7 @@ export class QrTreeScene {
     canvas.addEventListener('webglcontextrestored', this.onContextRestored);
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(canvas);
+    this.unwatchPixelRatio = watchPixelRatio(() => this.resize());
   }
 
   get mode(): Mode {
@@ -143,7 +146,7 @@ export class QrTreeScene {
     this.frame = requestAnimationFrame(this.tick);
   }
 
-  /** Draw again at the canvas's current size (called by the ResizeObserver). */
+  /** Draw again at the canvas's current size and pixel ratio. */
   resize(): void {
     this.invalidate();
   }
@@ -153,6 +156,7 @@ export class QrTreeScene {
     cancelAnimationFrame(this.frame);
     this.frame = 0;
     this.resizeObserver.disconnect();
+    this.unwatchPixelRatio();
     this.canvas.removeEventListener('webglcontextlost', this.onContextLost);
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
     this.clearContent();
