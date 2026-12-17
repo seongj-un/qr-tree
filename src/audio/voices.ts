@@ -41,9 +41,11 @@ export const LEVELS = {
  *   which left the fold sound almost no room under the cap)
  * - summer 24: -29.5 to -30.0 (the steady floor carries the average now)
  * - autumn 26: -29.7 to -29.8
- * The same render with the version 5 levels and trims matched Chromium's CI runs within
- * 0.4 dB in spring and 0.9 dB in autumn, but read summer 3 dB louder; the e2e measures
- * all three over 32 s in Chromium to confirm.
+ * Chromium's 32 s e2e first read spring and summer 2.5-3 dB lower: its tap split the
+ * signal with a ChannelSplitter, which up-mixes mono discretely (silence on the right),
+ * while the speakers play mono on both sides. Spring between bird bursts and all of
+ * summer are mono; autumn always has a panned drop connected and matched within 0.1 dB.
+ * The tap now up-mixes like the speakers first (export-audio.spec.ts).
  */
 export const SEASON_TRIM_DB: Readonly<Record<Season, number>> = {
   spring: 21,
