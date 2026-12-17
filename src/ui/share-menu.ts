@@ -8,16 +8,30 @@ export interface ShareMenuOptions {
   button: HTMLButtonElement;
   /** The menu opens inside this box, above the button, right edges aligned. */
   host: HTMLElement;
-  /** False without WebGL: the scene item stays, disabled. */
+  /**
+   * False without WebGL, and while the shown link's tree is still being grown: the scene
+   * item stays, disabled. Read when the menu opens and on `refresh`.
+   */
   canSaveScene: () => boolean;
+  /**
+   * Places where a press outside only closes the menu: the press does nothing else there
+   * and the focus goes back to the button. The stage goes here: a tap anywhere on it turns
+   * the view, and on a phone most presses meant to close the menu land on it.
+   */
+  closeOnlyIn?: readonly HTMLElement[];
   onAction: (action: ShareAction) => void;
+}
+
+export interface ShareMenu {
+  /** Read `canSaveScene` again for an open menu (the tree arrived, or a new one is grown). */
+  refresh(): void;
 }
 
 /**
  * The save and share menu (design handoff, "메뉴"). Up and down arrows move, Enter runs
  * the item, Esc or a click outside closes it and gives focus back to the button.
  */
-export function mountShareMenu(options: ShareMenuOptions): void {
+export function mountShareMenu(options: ShareMenuOptions): ShareMenu {
   const { button, host } = options;
   let menu: HTMLElement | null = null;
 
@@ -47,15 +61,40 @@ export function mountShareMenu(options: ShareMenuOptions): void {
     if (focusButton) button.focus({ preventScroll: true });
   };
 
+  /** Drop the click that ends the press which closed the menu (and only that one). */
+  const swallowClick = (): void => {
+    const stop = (event: Event): void => {
+      event.stopPropagation();
+      event.preventDefault();
+      done();
+    };
+    const done = (): void => {
+      document.removeEventListener('click', stop, true);
+      document.removeEventListener('pointerdown', done, true);
+    };
+    document.addEventListener('click', stop, true);
+    // A press that ends without a click (a drag off the stage) must not eat the next one.
+    window.setTimeout(() => document.addEventListener('pointerdown', done, true), 0);
+  };
+
   const onOutside = (event: PointerEvent): void => {
     const target = event.target;
     if (target instanceof Node && (menu?.contains(target) || button.contains(target))) return;
+    const quiet =
+      target instanceof Node && (options.closeOnlyIn ?? []).some((area) => area.contains(target));
     close(false);
+    if (quiet) {
+      // The same press must not also act there (turn the stage) or take the focus.
+      event.preventDefault();
+      swallowClick();
+    }
     // The press itself moves focus next (to what was pressed, or to the page): give it
     // back to the button afterwards unless another control took it.
     window.setTimeout(() => {
       const active = document.activeElement;
-      if (active === null || active === document.body) button.focus({ preventScroll: true });
+      if (quiet || active === null || active === document.body) {
+        button.focus({ preventScroll: true });
+      }
     }, 0);
   };
 
@@ -115,4 +154,17 @@ export function mountShareMenu(options: ShareMenuOptions): void {
       close(true);
     }
   });
+
+  return {
+    refresh(): void {
+      const scene = menu?.querySelector<HTMLButtonElement>('[data-action="save-scene"]');
+      if (!scene) return;
+      const disabled = !options.canSaveScene();
+      if (scene.disabled === disabled) return;
+      const hadFocus = document.activeElement === scene;
+      scene.disabled = disabled;
+      // A disabled item cannot keep the focus; the first item takes it.
+      if (hadFocus) enabledItems()[0]?.focus();
+    },
+  };
 }

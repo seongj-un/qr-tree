@@ -16,7 +16,8 @@ import {
 } from 'three';
 import { CELL, hashText, mulberry32, type Cells } from '../cells';
 import { PALETTE, type Hex, type SeasonPalette, type Triple } from '../theme/palette';
-import { LEAF_SPAN, makeLeafGeometry } from './leaf-geometry';
+import { LEAF_SPAN } from '../tree/leaf-shape';
+import { makeLeafGeometry } from './leaf-geometry';
 import { PartlyFlatMaterial } from './partly-flat-material';
 import { easeInQuad, easeOutCubic, lerp, seg, SEGMENTS } from './timeline';
 

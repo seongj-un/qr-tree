@@ -16,7 +16,7 @@ import { Pill } from './ui/pill';
 import { BRAND_BAND_PX, brandAbove } from './ui/brand-place';
 import { PILL_TEXT } from './ui/pill-state';
 import { mountRadioGroup, type RadioGroup } from './ui/radio-group';
-import { mountShareMenu, type ShareAction } from './ui/share-menu';
+import { mountShareMenu, type ShareAction, type ShareMenu } from './ui/share-menu';
 import { Stage, type StageContent } from './ui/stage';
 
 export function startApp(): void {
@@ -42,6 +42,8 @@ export function startApp(): void {
   });
 
   const ambience = createAmbience({ season: share.season });
+  /** Set once the menu is mounted below; the stage reports states before that. */
+  let shareMenu: ShareMenu | null = null;
 
   const stage = new Stage(
     {
@@ -58,6 +60,7 @@ export function startApp(): void {
         root.dataset['state'] = state.idle ? 'idle' : 'busy';
         if (state.tree) root.dataset['tree'] = state.tree;
         pill.setMode(state.mode);
+        shareMenu?.refresh();
       },
       onInfo: (text) => pill.setInfo(text),
     },
@@ -206,10 +209,13 @@ export function startApp(): void {
       working = false;
     }
   };
-  mountShareMenu({
+  // The scene image needs the tree: like presses on the stage, its item waits for it.
+  shareMenu = mountShareMenu({
     button: byId('share', HTMLButtonElement),
     host: byId('url-row', HTMLFormElement),
-    canSaveScene: () => stage.scene !== null,
+    canSaveScene: () => stage.scene !== null && !stage.scene.growing,
+    // A press on the stage while the menu is open only closes the menu (issue #11).
+    closeOnlyIn: [root],
     onAction: (action) => void run(action),
   });
 

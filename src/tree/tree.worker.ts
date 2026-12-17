@@ -4,6 +4,8 @@
  * worker also lays out the instance arrays and transfers them, so the page's own work on
  * arrival is only filling two InstancedMeshes.
  */
+// First: the network is off before any other worker code runs (lock-network.ts).
+import './worker-lock';
 import { prepareTree, transferables } from '../scene/tree-instances';
 import { generateTree } from './generate';
 
