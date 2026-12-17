@@ -35,7 +35,7 @@ export const LEVELS = {
  * at 0.25, before this trim: spring -56.4 dBFS RMS (peak 0.018, birds), summer -64.9
  * (peak 0.006), autumn -56.1 (peak 0.0073). The peak cap wins where the two disagree:
  * the birds and the leaf gusts peak 20 dB over the average, so spring and summer stop
- * about 3-4 dB short of -30. Fold and unfold sounds follow the season's trim.
+ * about 3-4 dB short of -30.
  */
 export const SEASON_TRIM_DB: Readonly<Record<Season, number>> = {
   spring: 22,
@@ -44,6 +44,31 @@ export const SEASON_TRIM_DB: Readonly<Record<Season, number>> = {
 };
 
 export const seasonLevel = (season: Season): number => dB(SEASON_TRIM_DB[season]);
+
+/**
+ * Peak of the trimmed ambience at the speakers, the highest of two Chromium runs
+ * (local, 18 s per season; CI, 5 s). The fold and unfold sounds get what is left
+ * under the 0.25 cap; remeasure when SEASON_TRIM_DB or the voices change.
+ */
+export const AMBIENCE_PEAK: Readonly<Record<Season, number>> = {
+  spring: 0.229,
+  summer: 0.194,
+  autumn: 0.149,
+};
+
+/**
+ * Trim of the fold and unfold sounds over the design level (-28 dB), apart from the
+ * ambience trim: the 120 Hz knock is a full-scale sine, so at the speakers it peaks at
+ * 0.25 x dB(-28 + trim). With the ambience trim it reached 0.35 in summer. These keep
+ * the knock plus the season's ambience peak at or under 0.25 (ambience.test.ts).
+ */
+export const EFFECT_TRIM_DB: Readonly<Record<Season, number>> = {
+  spring: 6,
+  summer: 14,
+  autumn: 19,
+};
+
+export const effectLevel = (season: Season): number => dB(-28 + EFFECT_TRIM_DB[season]);
 
 export interface Voice {
   readonly season: Season;

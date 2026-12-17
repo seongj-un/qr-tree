@@ -10,7 +10,14 @@ import {
 import { SEASONS, type Season } from '../theme/seasons';
 import { AMBIENCE, createAmbience } from './ambience';
 import { dB } from './graph';
-import { LEVELS, SEASON_TRIM_DB, seasonLevel } from './voices';
+import {
+  AMBIENCE_PEAK,
+  EFFECT_TRIM_DB,
+  effectLevel,
+  LEVELS,
+  SEASON_TRIM_DB,
+  seasonLevel,
+} from './voices';
 
 function setup(season: Season = 'spring') {
   const clock = new FakeClock();
@@ -46,6 +53,25 @@ function setup(season: Season = 'spring') {
   const buses = () =>
     ctx().nodes.filter((n) => n instanceof FakeGain && n.outputs.has(master())) as FakeGain[];
   return { clock, visibility, contexts, ambience, ctx, master, buses };
+}
+
+/**
+ * Sum of |h[n]| of a Web Audio band-pass (RBJ cookbook, 0 dB peak): the most it can
+ * raise the peak of any input.
+ */
+function bandpassL1(frequency: number, q: number, sampleRate: number): number {
+  const w0 = (2 * Math.PI * frequency) / sampleRate;
+  const alpha = Math.sin(w0) / (2 * q);
+  const a0 = 1 + alpha;
+  const [b0, b2, a1, a2] = [alpha / a0, -alpha / a0, (-2 * Math.cos(w0)) / a0, (1 - alpha) / a0];
+  let [x1, x2, y1, y2, sum] = [0, 0, 0, 0, 0];
+  for (let n = 0; n < 8192; n++) {
+    const x = n === 0 ? 1 : 0;
+    const y = b0 * x + b2 * x2 - a1 * y1 - a2 * y2;
+    [x2, x1, y2, y1] = [x1, x, y1, y];
+    sum += Math.abs(y);
+  }
+  return sum;
 }
 
 /** Let queued suspend/resume calls land (the fake applies them in microtasks). */
@@ -251,8 +277,9 @@ describe('ambience', () => {
     const knock = made.find((n): n is FakeOscillator => n instanceof FakeOscillator);
     expect(knock?.frequency.value).toBe(120);
     expect(knock?.startedAt).toBeCloseTo(2 + AMBIENCE.foldKnockAtS, 9);
-    // The design level, raised by the season trim like the ambience (spring here).
-    const level = dB(-28) * seasonLevel('spring');
+    // The design level with the effect trim, not the ambience trim (spring here).
+    const level = effectLevel('spring');
+    expect(level).toBeCloseTo(dB(-28 + EFFECT_TRIM_DB.spring), 12);
     for (const node of made) {
       if (node instanceof FakeGain) expect(node.gain.max()).toBeLessThanOrEqual(level + 1e-9);
     }
@@ -317,6 +344,36 @@ describe('ambience', () => {
       unfoldRustleS: 0.3,
     });
   });
+
+  /**
+   * The loudest moment a press can make: the season's ambience peak (measured) plus the
+   * effect at its own peak. The knock is a full-scale sine; the rustle is white noise of
+   * amplitude 0.5 through a band-pass, so it peaks at most 0.5 x the filter's L1 gain.
+   */
+  it.each(SEASONS)(
+    '%s: ambience peak plus a fold or unfold sound stays at or under 0.25',
+    (season) => {
+      const { ambience, ctx, master, clock } = setup(season);
+      ambience.setEnabled(true);
+      clock.advance(3000);
+      const before = new Set(ctx().nodes);
+      ambience.playFold();
+      ambience.playUnfold();
+      const envelopes = ctx()
+        .nodes.filter((n): n is FakeGain => n instanceof FakeGain && !before.has(n))
+        .map((n) => n.gain.max());
+      const level = Math.max(...envelopes);
+      expect(level).toBeCloseTo(effectLevel(season), 12);
+
+      const rustle = Math.max(
+        ...[44_100, 48_000].flatMap((rate) =>
+          [700, 1200, 2000, 3000].map((frequency) => 0.5 * bandpassL1(frequency, 0.9, rate)),
+        ),
+      );
+      const effectPeak = master().gain.max() * level * Math.max(1, rustle);
+      expect(AMBIENCE_PEAK[season] + effectPeak).toBeLessThanOrEqual(0.25);
+    },
+  );
 
   it('raises each season bus by its measured trim, and only the bus', async () => {
     expect(SEASON_TRIM_DB).toEqual({ spring: 22, summer: 31, autumn: 26 });
