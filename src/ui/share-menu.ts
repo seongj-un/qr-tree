@@ -8,16 +8,24 @@ export interface ShareMenuOptions {
   button: HTMLButtonElement;
   /** The menu opens inside this box, above the button, right edges aligned. */
   host: HTMLElement;
-  /** False without WebGL: the scene item stays, disabled. */
+  /**
+   * False without WebGL, and while the shown link's tree is still being grown: the scene
+   * item stays, disabled. Read when the menu opens and on `refresh`.
+   */
   canSaveScene: () => boolean;
   onAction: (action: ShareAction) => void;
+}
+
+export interface ShareMenu {
+  /** Read `canSaveScene` again for an open menu (the tree arrived, or a new one is grown). */
+  refresh(): void;
 }
 
 /**
  * The save and share menu (design handoff, "메뉴"). Up and down arrows move, Enter runs
  * the item, Esc or a click outside closes it and gives focus back to the button.
  */
-export function mountShareMenu(options: ShareMenuOptions): void {
+export function mountShareMenu(options: ShareMenuOptions): ShareMenu {
   const { button, host } = options;
   let menu: HTMLElement | null = null;
 
@@ -115,4 +123,17 @@ export function mountShareMenu(options: ShareMenuOptions): void {
       close(true);
     }
   });
+
+  return {
+    refresh(): void {
+      const scene = menu?.querySelector<HTMLButtonElement>('[data-action="save-scene"]');
+      if (!scene) return;
+      const disabled = !options.canSaveScene();
+      if (scene.disabled === disabled) return;
+      const hadFocus = document.activeElement === scene;
+      scene.disabled = disabled;
+      // A disabled item cannot keep the focus; the first item takes it.
+      if (hadFocus) enabledItems()[0]?.focus();
+    },
+  };
 }

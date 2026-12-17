@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
 import { PNG } from 'pngjs';
 import { DEFAULT_LINK } from '../src/share';
@@ -174,5 +175,31 @@ test('with reduced motion the tree appears in one frame when it comes', async ({
   expect(await arrivalFrames()).toBe(1);
   await waitIdle(page, 'tree');
   expect(await effects(page)).toEqual({ filter: 'none', vignette: '0' });
+  expect(problems).toEqual([]);
+});
+
+test('the scene image waits for the tree: its menu item is off until the tree comes', async ({
+  page,
+}) => {
+  const problems = watchProblems(page);
+  const worker = await holdWorker(page);
+  await page.goto(`./#u=${encodeURIComponent(DEFAULT_LINK)}`);
+  await expect(stage(page)).toHaveAttribute('data-view', 'scene');
+  const share = page.locator('#share');
+  const sceneItem = page.locator('#share-menu [data-action="save-scene"]');
+  await share.click();
+  await expect(sceneItem).toBeDisabled();
+  await expect(page.locator('#share-menu [data-action="save-qr"]')).toBeEnabled();
+  // Pressing the disabled item does nothing: the menu stays and no image is made.
+  await sceneItem.click({ force: true });
+  await expect(page.locator('#share-menu')).toHaveCount(1);
+  expect(worker.released()).toBe(false);
+
+  // The tree arrives while the menu is open: the item turns on and saves.
+  worker.release();
+  await expect(sceneItem).toBeEnabled({ timeout: 90_000 });
+  const [file] = await Promise.all([page.waitForEvent('download'), sceneItem.click()]);
+  const png = PNG.sync.read(await readFile(await file.path()));
+  expect([png.width, png.height]).toEqual([2048, 2048]);
   expect(problems).toEqual([]);
 });
