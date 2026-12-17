@@ -1,146 +1,125 @@
 /**
- * The tree as two InstancedMeshes: wood (trunk and branches, which receive shadows) and
- * leaves (every leaf voxel in one mesh with per-instance colors, which cast shadows but
- * stay bright). The leaf mesh takes any number of voxels, so a denser generator only
- * changes the instance count.
+ * The tree as two InstancedMeshes (design handoff, tree section): the wood as 6-sided cylinder pieces
+ * (cast and receive shadows) and the leaves as maple cards (cast shadows, stay bright:
+ * lit color pulled toward the unlit leaf color by `tree.leaf.flatten`).
  *
- * Folding (design handoff, "전환"): each leaf drops onto the nearest leaf module and
- * shrinks away, top of the tree first; wood sinks into the ground.
+ * Folding (design handoff, leaf cards while folding): each card falls onto a nearby leaf module, turning
+ * flat as it drops and shrinking to nothing at block height, top of the crown first;
+ * the wood sinks into the ground. Unfolding plays the same in reverse.
  */
-import { BoxGeometry, Color, Group, InstancedMesh, MeshLambertMaterial } from 'three';
-import { CELL, hashText, mulberry32, type Cells } from '../cells';
+import {
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  CylinderGeometry,
+  Group,
+  InstancedMesh,
+  Matrix4,
+  MeshLambertMaterial,
+  Quaternion,
+  Vector3,
+  type IUniform,
+} from 'three';
 import { PALETTE, type Hex, type Triple } from '../theme/palette';
-import type { TreeModel, Voxel } from '../tree/types';
-import { clamp01, easeInQuad, easeOutCubic, lerp, seg, SEGMENTS, TREE_HIDDEN_AT } from './timeline';
+import { leafGeometryData } from '../tree/leaf-shape';
+import {
+  clamp01,
+  easeInOutCubic,
+  easeInQuad,
+  easeOutCubic,
+  lerp,
+  seg,
+  SEGMENTS,
+  TREE_HIDDEN_AT,
+} from './timeline';
+import { LEAF_STRIDE, WOOD_STRIDE, type TreeInstances } from './tree-instances';
 
-const { tileHeight, foldBlockHeight } = PALETTE.voxel;
+const { tileHeight, foldBlockHeight, treeLattice } = PALETTE.voxel;
+const LEAF = PALETTE.tree.leaf;
 
-/** Leaf tone (0 lit, 1 base, 2 shade) from the generator's per-voxel shade value. */
-export function leafTone(voxel: Voxel): 0 | 1 | 2 {
-  if (voxel.kind === 'blossom') return 0;
-  return voxel.shade >= 0.62 ? 0 : voxel.shade < 0.2 ? 2 : 1;
+/** The maple card as a geometry (fan of 24 triangles, vertex shade). */
+export function leafGeometry(): BufferGeometry {
+  const data = leafGeometryData();
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(data.positions, 3));
+  geometry.setAttribute('normal', new BufferAttribute(data.normals, 3));
+  geometry.setAttribute('color', new BufferAttribute(data.colors, 3));
+  geometry.setIndex(new BufferAttribute(data.index, 1));
+  return geometry;
 }
 
-/** Bark: root, then alternating bands every `barkBand` voxels; branches in the light band. */
-function woodColor(voxel: Voxel): Hex {
-  const [lightBand, baseBand, root] = PALETTE.scene.trunk;
-  if (voxel.kind !== 'trunk') return lightBand;
-  if (voxel.y < 2) return root;
-  return Math.floor(voxel.y / 2) % 2 ? baseBand : lightBand;
-}
+/**
+ * Lambert, then pulled `flatten` of the way toward the unlit color x `albedo`: the cards
+ * face the camera, which looks away from the sun, and plain Lambert turns the crown dull.
+ */
+export class LeafMaterial extends MeshLambertMaterial {
+  private readonly flattenUniform: IUniform<number>;
+  private readonly albedoUniform: IUniform<number>;
 
-export interface TreeMeshOptions {
-  /** Leaf voxel height as a share of its width (the design's flat leaves use 0.72). */
-  leafHeight?: number;
+  constructor(flatten: number, albedo: number) {
+    super({ color: 0xffffff, vertexColors: true, side: 2 /* DoubleSide */ });
+    this.flattenUniform = { value: flatten };
+    this.albedoUniform = { value: albedo };
+    this.onBeforeCompile = (shader) => {
+      shader.uniforms['uLeafFlatten'] = this.flattenUniform;
+      shader.uniforms['uLeafAlbedo'] = this.albedoUniform;
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          'void main() {',
+          'uniform float uLeafFlatten;\nuniform float uLeafAlbedo;\nvoid main() {',
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          '#include <opaque_fragment>\n\tgl_FragColor.rgb = mix( gl_FragColor.rgb, diffuseColor.rgb * uLeafAlbedo, uLeafFlatten );',
+        );
+    };
+  }
+
+  override customProgramCacheKey(): string {
+    return 'leaf-flatten-lambert';
+  }
 }
 
 export class TreeMesh {
   readonly group = new Group();
   readonly leaves: InstancedMesh;
   readonly wood: InstancedMesh;
-  private readonly geometry = new BoxGeometry(1, 1, 1);
-  private readonly leafMaterial = new MeshLambertMaterial({ color: 0xffffff });
+  /** World y of the top of the standing crown. */
+  readonly topY: number;
+  private readonly leafGeometry = leafGeometry();
+  private readonly woodGeometry = new CylinderGeometry(1, 1, 1, 6, 1, false);
+  private readonly leafMaterial = new LeafMaterial(LEAF.flatten, LEAF.albedo);
   private readonly woodMaterial = new MeshLambertMaterial({ color: 0xffffff });
-  /** Per leaf: standing x, y, z, landing x, z, delay. */
   private readonly leafData: Float32Array;
   private readonly leafTones: Uint8Array;
-  /** Per wood voxel: standing x, y, z. */
   private readonly woodData: Float32Array;
-  private readonly unit: number;
-  private readonly leafHeight: number;
-  /** World y of the top of the standing tree. */
-  readonly topY: number;
 
-  constructor(
-    model: TreeModel,
-    cells: Cells,
-    url: string,
-    shades: Triple<Hex>,
-    options: TreeMeshOptions = {},
-  ) {
+  /** `tree` comes from prepareTree, usually built in the worker with the tree itself. */
+  constructor(tree: TreeInstances, shades: Triple<Hex>) {
     this.group.name = 'tree';
-    this.unit = model.unit;
-    this.leafHeight = options.leafHeight ?? 1;
-    const leafVoxels = model.voxels.filter((v) => v.kind === 'leaf' || v.kind === 'blossom');
-    // Trunk and branches; the generator's ground tufts give way to the grass modules.
-    const woodVoxels = model.voxels.filter((v) => v.kind === 'trunk' || v.kind === 'branch');
-    const u = this.unit;
-    const world = (v: Voxel): [number, number, number] => [
-      v.x * u,
-      tileHeight + (v.y + 0.5) * u,
-      v.z * u,
-    ];
+    this.woodData = tree.wood;
+    this.leafData = tree.leaves;
+    this.leafTones = tree.tones;
+    this.topY = tree.topY;
 
-    let top = 0;
-    for (const v of model.voxels) top = Math.max(top, v.y);
-    this.topY = tileHeight + (top + 1) * u;
+    const woodCount = tree.woodColor.length;
+    this.wood = new InstancedMesh(this.woodGeometry, this.woodMaterial, Math.max(1, woodCount));
+    const bark = PALETTE.scene.trunk.map((hex) => new Color(hex));
+    tree.woodColor.forEach((band, k) => this.wood.setColorAt(k, bark[band] ?? (bark[0] as Color)));
+    this.wood.name = 'tree-wood';
+    this.wood.count = woodCount;
+    this.wood.castShadow = true;
+    this.wood.receiveShadow = PALETTE.light.receiveShadow.wood;
+    this.wood.frustumCulled = false;
 
-    const n = cells.size;
-    const leafCells: number[] = [];
-    for (let i = 0; i < n * n; i++) if (cells.kind[i] === CELL.leaf) leafCells.push(i);
-    const rand = mulberry32(hashText(`${url}#fall`));
-    const nearestLeafCell = (x: number, z: number): number | null => {
-      const c0 = Math.floor(x + n / 2);
-      const r0 = Math.floor(z + n / 2);
-      let best: number | null = null;
-      let bestDistance = Infinity;
-      for (let dr = -3; dr <= 3; dr++) {
-        for (let dc = -3; dc <= 3; dc++) {
-          const c = c0 + dc;
-          const r = r0 + dr;
-          if (c < 0 || r < 0 || c >= n || r >= n || cells.kind[r * n + c] !== CELL.leaf) continue;
-          const d = (c - n / 2 + 0.5 - x) ** 2 + (r - n / 2 + 0.5 - z) ** 2;
-          if (d < bestDistance) {
-            bestDistance = d;
-            best = r * n + c;
-          }
-        }
-      }
-      return best ?? leafCells[Math.floor(rand() * leafCells.length)] ?? null;
-    };
-
-    this.leafData = new Float32Array(leafVoxels.length * 6);
-    this.leafTones = new Uint8Array(leafVoxels.length);
-    leafVoxels.forEach((v, i) => {
-      const [x, y, z] = world(v);
-      const target = nearestLeafCell(x, z);
-      const delay = (1 - v.y / Math.max(1, top)) * 0.22 + rand() * 0.12;
-      const jitterX = (rand() - 0.5) * 0.6;
-      const jitterZ = (rand() - 0.5) * 0.6;
-      const o = i * 6;
-      this.leafData[o] = x;
-      this.leafData[o + 1] = y;
-      this.leafData[o + 2] = z;
-      this.leafData[o + 3] = target === null ? x * 0.3 : (target % n) - n / 2 + 0.5 + jitterX;
-      this.leafData[o + 4] =
-        target === null ? z * 0.3 : Math.floor(target / n) - n / 2 + 0.5 + jitterZ;
-      this.leafData[o + 5] = delay;
-      this.leafTones[i] = leafTone(v);
-    });
-
-    this.woodData = new Float32Array(woodVoxels.length * 3);
-    woodVoxels.forEach((v, i) => this.woodData.set(world(v), i * 3));
-
-    this.leaves = new InstancedMesh(
-      this.geometry,
-      this.leafMaterial,
-      Math.max(1, leafVoxels.length),
-    );
+    const leafCount = tree.tones.length;
+    this.leaves = new InstancedMesh(this.leafGeometry, this.leafMaterial, Math.max(1, leafCount));
     this.leaves.name = 'tree-leaves';
-    this.leaves.count = leafVoxels.length;
+    this.leaves.count = leafCount;
     this.leaves.castShadow = true;
     this.leaves.receiveShadow = PALETTE.light.receiveShadow.leaves;
     this.leaves.frustumCulled = false;
     this.setShades(shades);
-
-    this.wood = new InstancedMesh(this.geometry, this.woodMaterial, Math.max(1, woodVoxels.length));
-    this.wood.name = 'tree-wood';
-    this.wood.count = woodVoxels.length;
-    this.wood.castShadow = true;
-    this.wood.receiveShadow = PALETTE.light.receiveShadow.wood;
-    this.wood.frustumCulled = false;
-    const color = new Color();
-    woodVoxels.forEach((v, i) => this.wood.setColorAt(i, color.set(woodColor(v))));
 
     this.group.add(this.wood, this.leaves);
     this.setT(0);
@@ -148,6 +127,10 @@ export class TreeMesh {
 
   get leafCount(): number {
     return this.leaves.count;
+  }
+
+  get instanceCount(): number {
+    return this.leaves.count + this.wood.count;
   }
 
   /** Recolor the leaves (another color or season) without rebuilding anything. */
@@ -162,65 +145,65 @@ export class TreeMesh {
   setT(t: number): void {
     this.group.visible = t < TREE_HIDDEN_AT;
     if (!this.group.visible) return;
-    const u = this.unit;
+    const m = new Matrix4();
+    const p = new Vector3();
+    const q = new Quaternion();
+    const qa = new Quaternion();
+    const qb = new Quaternion();
+    const s = new Vector3();
+    const D = this.leafData;
     const fall = seg(t, ...SEGMENTS.leafFall);
-    const leaves = this.leaves.instanceMatrix.array;
     for (let i = 0; i < this.leaves.count; i++) {
-      const o = i * 6;
-      const p = clamp01((fall - (this.leafData[o + 5] ?? 0)) / 0.62);
-      const across = easeOutCubic(p);
-      const scale = Math.max(1 - p ** 4, 1e-4) * u;
-      writeMatrix(
-        leaves,
-        i,
-        scale,
-        scale * this.leafHeight,
-        lerp(this.leafData[o] ?? 0, this.leafData[o + 3] ?? 0, across),
-        lerp(this.leafData[o + 1] ?? 0, foldBlockHeight, easeInQuad(p)),
-        lerp(this.leafData[o + 2] ?? 0, this.leafData[o + 4] ?? 0, across),
+      const o = i * LEAF_STRIDE;
+      const at = (k: number): number => D[o + k] ?? 0;
+      const lp = clamp01((fall - at(12)) / 0.62);
+      const across = easeOutCubic(lp);
+      p.set(
+        lerp(at(0), at(13), across),
+        lerp(at(1), foldBlockHeight, easeInQuad(lp)),
+        lerp(at(2), at(14), across),
       );
+      qa.set(at(3), at(4), at(5), at(6));
+      qb.set(at(7), at(8), at(9), at(10));
+      q.slerpQuaternions(qa, qb, easeInOutCubic(lp));
+      s.setScalar(Math.max(at(11) * (1 - lp ** 4), 1e-4));
+      this.leaves.setMatrixAt(i, m.compose(p, q, s));
     }
     this.leaves.instanceMatrix.needsUpdate = true;
 
     const sink = easeInQuad(seg(t, ...SEGMENTS.wood));
-    const wood = this.wood.instanceMatrix.array;
-    const scale = Math.max(1 - sink, 1e-4) * u;
+    const keep = Math.max(1 - sink, 1e-4);
+    const W = this.woodData;
     for (let i = 0; i < this.wood.count; i++) {
-      const o = i * 3;
-      writeMatrix(
-        wood,
-        i,
-        scale,
-        scale,
-        this.woodData[o] ?? 0,
-        (this.woodData[o + 1] ?? 0) * (1 - sink),
-        this.woodData[o + 2] ?? 0,
-      );
+      const o = i * WOOD_STRIDE;
+      const at = (k: number): number => W[o + k] ?? 0;
+      p.set(at(0), at(1) * (1 - sink), at(2));
+      q.set(at(3), at(4), at(5), at(6));
+      s.set(at(7) * keep, at(8) * keep, at(9) * keep);
+      this.wood.setMatrixAt(i, m.compose(p, q, s));
     }
     this.wood.instanceMatrix.needsUpdate = true;
   }
 
   /**
-   * The top face center of every standing leaf, for framing the tree view. Every leaf,
-   * not a sample: from 30 degrees up, the highest point on screen is a leaf at the back
-   * of the crown, which a sample can miss (the crown touched the stage edge).
+   * The top of every standing leaf card (centre raised by its radius) and the crown top,
+   * for framing the tree view: every leaf, not a sample, because from 30 degrees up the
+   * highest point on screen can be a leaf at the back of the crown.
    */
   framePoints(): number[] {
     const out: number[] = [];
-    const half = (this.unit * this.leafHeight) / 2;
-    for (let i = 0; i < this.leafData.length / 6; i++) {
-      out.push(
-        this.leafData[i * 6] ?? 0,
-        (this.leafData[i * 6 + 1] ?? 0) + half,
-        this.leafData[i * 6 + 2] ?? 0,
-      );
+    const D = this.leafData;
+    for (let i = 0; i < this.leaves.count; i++) {
+      const o = i * LEAF_STRIDE;
+      out.push(D[o] ?? 0, (D[o + 1] ?? 0) + (D[o + 11] ?? 0), D[o + 2] ?? 0);
     }
     out.push(0, this.topY, 0);
     return out;
   }
 
   dispose(): void {
-    this.geometry.dispose();
+    this.leafGeometry.dispose();
+    this.woodGeometry.dispose();
     this.leafMaterial.dispose();
     this.woodMaterial.dispose();
     this.leaves.dispose();
@@ -228,31 +211,20 @@ export class TreeMesh {
   }
 }
 
-/** Scale (sxz, sy) and translation, no rotation, written straight into a matrix array. */
-function writeMatrix(
-  array: { [index: number]: number },
-  index: number,
-  sxz: number,
-  sy: number,
-  x: number,
-  y: number,
-  z: number,
-): void {
-  const o = index * 16;
-  array[o] = sxz;
-  array[o + 1] = 0;
-  array[o + 2] = 0;
-  array[o + 3] = 0;
-  array[o + 4] = 0;
-  array[o + 5] = sy;
-  array[o + 6] = 0;
-  array[o + 7] = 0;
-  array[o + 8] = 0;
-  array[o + 9] = 0;
-  array[o + 10] = sxz;
-  array[o + 11] = 0;
-  array[o + 12] = x;
-  array[o + 13] = y;
-  array[o + 14] = z;
-  array[o + 15] = 1;
+/**
+ * Points that frame the tree view before the tree has grown (generation runs off the main
+ * thread): the crown envelope, from the palette, so the ground shows where it will stand.
+ */
+export function envelopePoints(size: number): number[] {
+  const T = PALETTE.tree;
+  const v = size / treeLattice;
+  const r = (treeLattice * T.envelope.radiusOfSlab + T.leaf.sprig.out[1]) * v;
+  const top = (treeLattice * T.heightOfSlab + LEAF.size[1]) * v + tileHeight;
+  const out: number[] = [];
+  for (let k = 0; k < 8; k++) {
+    const a = (k / 8) * Math.PI * 2;
+    out.push(Math.cos(a) * r, top * 0.4, Math.sin(a) * r);
+  }
+  out.push(0, top, 0);
+  return out;
 }

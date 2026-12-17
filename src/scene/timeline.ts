@@ -75,6 +75,13 @@ export class Timeline {
     return this.mode;
   }
 
+  /** Stay at `t` without moving (the scene waits for its tree to be grown). */
+  hold(t: number): void {
+    this.t = t;
+    this.goal = t;
+    this.rate = 0;
+  }
+
   /** Grow the tree in: t from 0.6 back to 0 in introMs. */
   intro(): void {
     this.t = this.motion.introFrom;
