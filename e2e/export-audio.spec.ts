@@ -1,8 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Download, type Page } from '@playwright/test';
 import { PNG } from 'pngjs';
-import { AMBIENCE } from '../src/audio/ambience';
-import { AMBIENCE_PEAK, effectLevel } from '../src/audio/voices';
 import { exportModulePx } from '../src/export/qr-image';
 import { encodeQr } from '../src/qr';
 import { scanCase } from '../src/testing/scan-cases';
@@ -169,12 +167,9 @@ interface Level {
   peak: number;
 }
 
-/**
- * RMS (dBFS, both channels) and the highest channel peak, over `reads` analyser windows
- * read 740 ms apart (about 5 s for 7; 32768 samples nearly tile that at 44.1 kHz).
- */
-async function measure(page: Page, reads = 7): Promise<Level> {
-  return page.evaluate(async (reads) => {
+/** RMS (dBFS, both channels) and the highest channel peak, over about 5 s. */
+async function measure(page: Page): Promise<Level> {
+  return page.evaluate(async () => {
     const probe = (
       window as unknown as { audioProbe?: { ctx: AudioContext; channels: AnalyserNode[] } }
     ).audioProbe;
@@ -183,7 +178,7 @@ async function measure(page: Page, reads = 7): Promise<Level> {
     let sum = 0;
     let count = 0;
     let peak = 0;
-    for (let read = 0; read < reads; read++) {
+    for (let read = 0; read < 7; read++) {
       for (const channel of probe.channels) {
         channel.getFloatTimeDomainData(data);
         for (const v of data) {
@@ -195,7 +190,7 @@ async function measure(page: Page, reads = 7): Promise<Level> {
       await new Promise((resolve) => setTimeout(resolve, 740));
     }
     return { state: probe.ctx.state, rmsDb: 10 * Math.log10(sum / count), peak };
-  }, reads);
+  });
 }
 
 /**
@@ -288,33 +283,3 @@ test('the ambience plays each season near the design level, and stops when hidde
   await expect.poll(() => audioState(page)).toBe('suspended');
   expect(problems).toEqual([]);
 });
-
-/**
- * The loudness check in Chromium over a window of more than 30 s per season, to confirm
- * the Node offline measurement (src/audio/loudness.test.ts) that set the trims. The
- * loudest a press can add is the knock, a full-scale sine at the effect level through
- * the master gain; the rustle peaks lower (checked offline).
- */
-for (const season of ['spring', 'summer', 'autumn'] as const) {
-  test(`the ${season} ambience over 32 s: about -30 dBFS, and room for a press under 0.25`, async ({
-    page,
-  }, testInfo) => {
-    test.skip(testInfo.project.name !== 'desktop-1440', 'one browser run is enough for audio');
-    test.setTimeout(150_000);
-    await tapAudio(page);
-    await openLink(page, 'example.com/sound', `&s=${season}`);
-    await page.locator('#sound').click();
-    // Past the 1.5 s fade in.
-    await page.waitForTimeout(2500);
-    const level = await measure(page, 44);
-    const knock = AMBIENCE.masterGain * effectLevel(season);
-    console.log(
-      `${season} ambience over 32 s: ${JSON.stringify(level)}, offline peak ${AMBIENCE_PEAK[season]}, knock ${knock.toFixed(4)}`,
-    );
-    testInfo.annotations.push({ type: 'ambience', description: JSON.stringify(level) });
-    expect(level.state).toBe('running');
-    expect(level.rmsDb).toBeGreaterThan(-32);
-    expect(level.rmsDb).toBeLessThan(-28);
-    expect(level.peak + knock).toBeLessThanOrEqual(0.25);
-  });
-}

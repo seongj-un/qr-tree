@@ -19,13 +19,9 @@ import {
  * season bus; the master gain (at most 0.25) comes after.
  */
 export const LEVELS = {
-  // Design version 6: the peaky layers (birds, leaf gusts) down 4 dB, the steady floor
-  // up (spring wind +5 dB, a new summer floor), so the average can reach -30 dBFS under
-  // the 0.25 peak cap.
-  springWind: dB(-25),
-  springBird: dB(-28),
-  summerFloor: dB(-27),
-  summerLeaves: dB(-34),
+  springWind: dB(-30),
+  springBird: dB(-24),
+  summerLeaves: dB(-30),
   summerInsects: dB(-36),
   autumnRain: dB(-30),
   autumnDrop: dB(-34),
@@ -33,50 +29,43 @@ export const LEVELS = {
 } as const;
 
 /**
- * Level of each season's bus, in dB, so the speakers get the loudness the design asks
- * for: about -30 dBFS RMS per season (left and right together), peaks at most 0.25 with
- * the master at 0.25. Measured with the Node offline render (loudness.test.ts,
- * MEASURE_AMBIENCE=1), 10 runs x 40 s per season after the fade-in:
- * - spring 21: -30.4 to -31.0 dBFS (at 22 it was -29.4 to -30.0 with a 0.242 peak,
- *   which left the fold sound almost no room under the cap)
- * - summer 24: -29.5 to -30.0 (the steady floor carries the average now)
- * - autumn 26: -29.7 to -29.8
- * The same render with the version 5 levels and trims matched Chromium's CI runs within
- * 0.4 dB in spring and 0.9 dB in autumn, but read summer 3 dB louder; the e2e measures
- * all three over 32 s in Chromium to confirm.
+ * Level of each season's bus, in dB, so the speakers get about the loudness the design
+ * asks for (handoff: about -28 LUFS; Hermes: about -30 dBFS RMS per season, peaks at
+ * most 0.25). Measured in Chromium, left and right apart, over 18 s per season, master
+ * at 0.25, before this trim: spring -56.4 dBFS RMS (peak 0.018, birds), summer -64.9
+ * (peak 0.006), autumn -56.1 (peak 0.0073). The peak cap wins where the two disagree:
+ * the birds and the leaf gusts peak 20 dB over the average, so spring and summer stop
+ * about 3-4 dB short of -30.
  */
 export const SEASON_TRIM_DB: Readonly<Record<Season, number>> = {
-  spring: 21,
-  summer: 24,
+  spring: 22,
+  summer: 31,
   autumn: 26,
 };
 
 export const seasonLevel = (season: Season): number => dB(SEASON_TRIM_DB[season]);
 
 /**
- * Peak of the trimmed ambience at the speakers, highest channel: the highest of the 10
- * offline runs x 40 s above (spring 0.2155, summer 0.1802, autumn 0.15703), rounded up.
- * The fold and unfold sounds get what is left under the 0.25 cap; remeasure when
- * SEASON_TRIM_DB or the voices change. Birds and gusts are random, so a longer run can
- * still find a higher peak; the e2e checks a 32 s Chromium run against the cap.
+ * Peak of the trimmed ambience at the speakers, the highest of four Chromium runs
+ * (local 18 s and 5 s, CI 5 s twice). The fold and unfold sounds get what is left
+ * under the 0.25 cap; remeasure when SEASON_TRIM_DB or the voices change. Birds and
+ * gusts are random, so a longer run can still find a higher peak.
  */
 export const AMBIENCE_PEAK: Readonly<Record<Season, number>> = {
-  spring: 0.216,
-  summer: 0.181,
-  autumn: 0.158,
+  spring: 0.233,
+  summer: 0.197,
+  autumn: 0.154,
 };
 
 /**
  * Trim of the fold and unfold sounds over the design level (-28 dB), apart from the
  * ambience trim: the 120 Hz knock is a full-scale sine, so at the speakers it peaks at
- * 0.25 x dB(-28 + trim). Each is the highest whole dB that keeps the knock plus the
- * season's ambience peak at or under 0.25 (ambience.test.ts, loudness.test.ts): spring
- * 0.216 + 0.032, summer 0.181 + 0.063, autumn 0.158 + 0.089. Spring's was 4 while the
- * birds were 4 dB louder.
+ * 0.25 x dB(-28 + trim). With the ambience trim it reached 0.35 in summer. These keep
+ * the knock plus the season's ambience peak at or under 0.25 (ambience.test.ts).
  */
 export const EFFECT_TRIM_DB: Readonly<Record<Season, number>> = {
-  spring: 10,
-  summer: 16,
+  spring: 4,
+  summer: 14,
   autumn: 19,
 };
 
@@ -127,10 +116,6 @@ const BUILD: Record<Season, Build> = {
   },
 
   summer(owner, bus, random) {
-    // Floor: pink noise, low-pass 700 Hz, steady, like a distant wind under the leaves.
-    const floor = gain(owner, LEVELS.summerFloor);
-    chain(loopNoise(owner, 'pink', random), filter(owner, 'lowpass', 700), floor, bus);
-
     // Leaves: noise through a 1.2-3 kHz band, swaying ±45% at 0.18 Hz.
     const leaves = gain(owner, LEVELS.summerLeaves);
     sway(owner, leaves.gain, 0.18, LEVELS.summerLeaves * 0.45);
