@@ -181,11 +181,32 @@ export function createAmbience(options: AmbienceOptions): Ambience {
     },
 
     playFold() {
-      effect((owner, output, t, level) => foldSound(owner, output, random, t, level));
+      effect((owner, output, t, level) => {
+        noiseBurst(owner, output, random, {
+          at: t,
+          length: AMBIENCE.foldRustleS,
+          attack: 0.03,
+          level,
+          band: [3000, 0.9],
+          slideTo: 700,
+          pan: 0,
+        });
+        knock(owner, output, t + AMBIENCE.foldKnockAtS, level);
+      });
     },
 
     playUnfold() {
-      effect((owner, output, t, level) => unfoldSound(owner, output, random, t, level));
+      effect((owner, output, t, level) => {
+        noiseBurst(owner, output, random, {
+          at: t,
+          length: AMBIENCE.unfoldRustleS,
+          attack: 0.05,
+          level,
+          band: [700, 0.9],
+          slideTo: 3000,
+          pan: 0,
+        });
+      });
     },
 
     dispose() {
@@ -198,45 +219,6 @@ export function createAmbience(options: AmbienceOptions): Ambience {
       ctx = null;
     },
   };
-}
-
-/** The fold: a rustle sliding down over 260 ms, and the knock as the blocks finish rising. */
-export function foldSound(
-  owner: Owner,
-  output: AudioNode,
-  random: Random,
-  t: number,
-  level: number,
-): void {
-  noiseBurst(owner, output, random, {
-    at: t,
-    length: AMBIENCE.foldRustleS,
-    attack: 0.03,
-    level,
-    band: [3000, 0.9],
-    slideTo: 700,
-    pan: 0,
-  });
-  knock(owner, output, t + AMBIENCE.foldKnockAtS, level);
-}
-
-/** The unfold: a rustle sliding up over 300 ms. */
-export function unfoldSound(
-  owner: Owner,
-  output: AudioNode,
-  random: Random,
-  t: number,
-  level: number,
-): void {
-  noiseBurst(owner, output, random, {
-    at: t,
-    length: AMBIENCE.unfoldRustleS,
-    attack: 0.05,
-    level,
-    band: [700, 0.9],
-    slideTo: 3000,
-    pan: 0,
-  });
 }
 
 /** A soft 120 Hz knock, 60 ms. */
