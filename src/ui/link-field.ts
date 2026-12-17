@@ -53,8 +53,21 @@ export function mountLinkField(options: LinkFieldOptions): LinkField {
     if (commit('enter')) input.blur();
   });
 
-  input.addEventListener('blur', () => {
-    commit('blur');
+  input.addEventListener('blur', (event) => {
+    // Another window or tab took the focus: the field keeps it inside the page, and the
+    // link is still being written (often while copying the rest from elsewhere).
+    if (document.activeElement === input) return;
+    if (commit('blur')) return;
+    // The error replaced the hint button the focus was moving to (Shift+Tab): it would
+    // drop to the page, so give it back to the field, as an error on Enter does.
+    const next = event.relatedTarget;
+    if (next instanceof HTMLElement) {
+      window.setTimeout(() => {
+        if (document.activeElement === next) return;
+        const active = document.activeElement;
+        if (active === null || active === document.body) input.focus();
+      }, 0);
+    }
   });
 
   input.addEventListener('input', () => {

@@ -128,6 +128,49 @@ test('the link field plants on Enter, and shows errors without touching the tree
   expect(problems).toEqual([]);
 });
 
+test('Shift+Tab on an invalid link keeps the focus on the field', async ({ page }) => {
+  await openLink(page, scanCase('short').input);
+  const input = linkInput(page);
+  await input.fill('나무 심는 날');
+  await input.press('Shift+Tab');
+  await expect(pill(page)).toHaveText('링크 형식이 아니에요');
+  await expect(input).toBeFocused();
+  // Tab still moves on normally (the error stays until the text changes).
+  await input.press('Tab');
+  await expect(input).not.toBeFocused();
+  expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('BODY');
+});
+
+test('switching to another tab does not plant a half-typed link', async ({ page, context }) => {
+  // Playwright tells every page it has focus; turn that off so the tab switch blurs.
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+  await openLink(page, scanCase('short').input);
+  const input = linkInput(page);
+  await input.focus();
+  const before = await hash(page);
+  await input.fill('example.com/half');
+  await page.evaluate(() => {
+    const seen = window as unknown as { urlBlurs: number };
+    seen.urlBlurs = 0;
+    document.getElementById('url')?.addEventListener('blur', () => seen.urlBlurs++);
+  });
+  const other = await context.newPage();
+  await other.bringToFront();
+  // The switch did blur the field (else this test proves nothing), and nothing changed.
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { urlBlurs: number }).urlBlurs))
+    .toBeGreaterThan(0);
+  await page.waitForTimeout(300);
+  expect(await hash(page)).toBe(before);
+  await expect(input).toHaveValue('example.com/half');
+  // Back on the page, leaving the field plants as usual.
+  await page.bringToFront();
+  await other.close();
+  await input.blur();
+  await expect.poll(() => hash(page)).toContain(encodeURIComponent('https://example.com/half'));
+});
+
 test('leaving the field plants a changed link; in the QR view it grows back to a tree', async ({
   page,
 }) => {
