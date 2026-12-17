@@ -23,8 +23,8 @@ const DARK_COLORS: { where: string; hex: Hex }[] = SEASONS.flatMap((season) => [
 ]);
 
 describe('design palette', () => {
-  it('is version 3 with 16 combinations (spring 6, summer 5, autumn 5)', () => {
-    expect(PALETTE.version).toBe(3);
+  it('is version 6 with 16 combinations (spring 6, summer 5, autumn 5)', () => {
+    expect(PALETTE.version).toBe(6);
     expect(COMBOS).toHaveLength(16);
     expect(SEASONS.map((s) => COLOR_IDS[s].length)).toEqual([6, 5, 5]);
     for (const season of SEASONS) {

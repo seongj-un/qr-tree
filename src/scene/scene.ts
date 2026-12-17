@@ -12,7 +12,7 @@ import {
 } from 'three';
 import { classifyModules, type Cells } from '../cells';
 import type { QrMatrix } from '../qr';
-import { generateTree } from '../tree/generate';
+import type { TreeModel } from '../tree/types';
 import { flatColors, leafOption, PALETTE, type Season } from '../theme/palette';
 import { Board } from './board';
 import {
@@ -27,8 +27,18 @@ import {
 } from './framing';
 import { Fallen, Grass } from './grass';
 import { drawRain, RAIN_SPEED_PX_PER_S } from './rain';
-import { easeInOutCubic, easeInQuad, lerp, seg, SEGMENTS, Timeline, type Mode } from './timeline';
-import { TreeMesh } from './tree-mesh';
+import {
+  easeInOutCubic,
+  easeInQuad,
+  lerp,
+  MOTION,
+  seg,
+  SEGMENTS,
+  Timeline,
+  type Mode,
+} from './timeline';
+import { envelopePoints, TreeMesh } from './tree-mesh';
+import { createTreeSource, type TreeSource } from './tree-source';
 
 export type { Mode } from './timeline';
 
@@ -62,8 +72,9 @@ interface Content {
   board: Board;
   grass: Grass;
   fallen: Fallen;
-  tree: TreeMesh;
-  /** Points that frame the tree view (slab corners, grass height, leaves). */
+  /** Null until the tree for `url` has been grown (off the main thread). */
+  tree: TreeMesh | null;
+  /** Points that frame the tree view (slab corners, grass height, leaves or the envelope). */
   treePoints: Float32Array;
   /** Corners of the raised blocks, for the flat view while the camera turns. */
   flatPoints: Float32Array;
@@ -104,6 +115,9 @@ export class QrTreeScene {
   private rainOffset = 0;
   private rainTime = 0;
   private disposed = false;
+  private readonly treeSource: TreeSource = createTreeSource();
+  /** What to play once the tree arrives: grow in, unfold from the flat view, or nothing. */
+  private arrival: 'intro' | 'unfold' | 'none' = 'none';
 
   /** Throws when WebGL is unavailable; callers fall back to the 2D view. */
   constructor(
@@ -159,12 +173,57 @@ export class QrTreeScene {
       return;
     }
     this.build(url, qr, style);
-    const still = !grow || this.options.reducedMotion();
-    if (still) this.timeline.set('tree', true);
-    else if (this.timeline.t >= 1) this.timeline.set('tree');
-    else this.timeline.intro();
+    this.awaitTree(!grow || this.options.reducedMotion());
+  }
+
+  /**
+   * The tree is grown off the main thread; until it arrives the ground shows in the pose
+   * the change starts from (the intro pose, or the flat view), and the motion starts on
+   * arrival. Without motion the tree view shows at once and the tree appears when ready.
+   */
+  private awaitTree(still: boolean): void {
+    if (still) {
+      this.timeline.set('tree', true);
+      this.arrival = 'none';
+    } else if (this.timeline.t >= 1) {
+      this.timeline.hold(1);
+      this.arrival = 'unfold';
+    } else {
+      this.timeline.hold(MOTION.introFrom);
+      this.arrival = 'intro';
+    }
     this.applyT();
     this.unsettle();
+  }
+
+  private onTree(url: string, model: TreeModel): void {
+    const content = this.content;
+    if (this.disposed || !content || content.url !== url || content.tree) return;
+    const tree = new TreeMesh(
+      model,
+      content.cells,
+      url,
+      leafOption(this.style.season, this.style.color).shades,
+    );
+    content.tree = tree;
+    content.treePoints = new Float32Array([
+      ...content.board.framePoints(GRASS_TOP),
+      ...tree.framePoints(),
+    ]);
+    this.scene.add(tree.group);
+    const arrival = this.arrival;
+    this.arrival = 'none';
+    if (!this.timeline.moving) {
+      if (arrival === 'intro' && this.timeline.t === MOTION.introFrom) this.timeline.intro();
+      else if (arrival === 'unfold' && this.timeline.t >= 1) this.timeline.set('tree');
+    }
+    this.applyT();
+    this.unsettle();
+  }
+
+  /** True while the shown link's tree is still being grown. */
+  get growing(): boolean {
+    return this.content !== null && this.content.tree === null;
   }
 
   /** Another season or color. Waits for a running transition to end. */
@@ -184,6 +243,8 @@ export class QrTreeScene {
   }
 
   setMode(mode: Mode): void {
+    // A press while the tree is still growing wins over the motion planned for its arrival.
+    this.arrival = 'none';
     this.timeline.set(mode, this.options.reducedMotion());
     // An immediate switch (reduced motion) never steps the timeline: place the parts now,
     // or the flat camera looks down on a standing tree.
@@ -244,7 +305,7 @@ export class QrTreeScene {
    */
   renderTreeImage(size: number): HTMLCanvasElement | null {
     const gl = this.renderer.getContext();
-    if (!this.content || gl.isContextLost()) return null;
+    if (!this.content?.tree || gl.isContextLost()) return null;
     const limit = Math.min(
       gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) as number,
       ...(gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array),
@@ -281,6 +342,7 @@ export class QrTreeScene {
     cancelAnimationFrame(this.frame);
     this.frame = 0;
     this.stopRain();
+    this.treeSource.dispose();
     this.canvas.removeEventListener('webglcontextlost', this.onContextLost);
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
     this.clearContent();
@@ -296,9 +358,7 @@ export class QrTreeScene {
     const board = new Board(cells, url, flatColors(style.season, style.color));
     const grass = new Grass(cells, url, season);
     const fallen = new Fallen(cells.size, url, season, option.shades);
-    const model = generateTree(url, { qrSize: qr.size });
-    const tree = new TreeMesh(model, cells, url, option.shades);
-    this.scene.add(board.group, grass.mesh, fallen.mesh, tree.group);
+    this.scene.add(board.group, grass.mesh, fallen.mesh);
 
     const flatHalf = cells.size / 2;
     const flatPoints: number[] = [];
@@ -312,11 +372,15 @@ export class QrTreeScene {
       board,
       grass,
       fallen,
-      tree,
-      treePoints: new Float32Array([...board.framePoints(GRASS_TOP), ...tree.framePoints()]),
+      tree: null,
+      treePoints: new Float32Array([
+        ...board.framePoints(GRASS_TOP),
+        ...envelopePoints(cells.size),
+      ]),
       flatPoints: new Float32Array(flatPoints),
     };
     this.fitLight(cells.size);
+    this.treeSource.request(url, (model) => this.onTree(url, model));
   }
 
   private restyle(style: SceneStyle): void {
@@ -326,7 +390,7 @@ export class QrTreeScene {
     const season = PALETTE.seasons[style.season];
     const option = leafOption(style.season, style.color);
     content.board.setFlatColors(flatColors(style.season, style.color));
-    content.tree.setShades(option.shades);
+    content.tree?.setShades(option.shades);
     // Grass and fallen leaves differ per season (tips, counts): rebuild them.
     this.scene.remove(content.grass.mesh, content.fallen.mesh);
     content.grass.dispose();
@@ -340,16 +404,14 @@ export class QrTreeScene {
   private clearContent(): void {
     const content = this.content;
     if (!content) return;
-    this.scene.remove(
-      content.board.group,
-      content.grass.mesh,
-      content.fallen.mesh,
-      content.tree.group,
-    );
+    this.scene.remove(content.board.group, content.grass.mesh, content.fallen.mesh);
     content.board.dispose();
     content.grass.dispose();
     content.fallen.dispose();
-    content.tree.dispose();
+    if (content.tree) {
+      this.scene.remove(content.tree.group);
+      content.tree.dispose();
+    }
     this.content = null;
   }
 
@@ -359,7 +421,7 @@ export class QrTreeScene {
     content.board.setT(t);
     content.grass.setT(t);
     content.fallen.setT(t);
-    content.tree.setT(t);
+    content.tree?.setT(t);
   }
 
   private applyT(): void {
@@ -404,7 +466,8 @@ export class QrTreeScene {
       return;
     }
     this.updateRain();
-    if (!this.settling) return;
+    // Not idle while the tree grows: its arrival starts the motion and settles again.
+    if (!this.settling || this.growing) return;
     this.settling = false;
     this.emit();
     const waiters = this.idleWaiters;
@@ -420,10 +483,7 @@ export class QrTreeScene {
     this.pendingStyle = null;
     if (link) {
       this.build(link.url, link.qr, link.style);
-      if (this.options.reducedMotion()) this.timeline.set('tree', true);
-      else if (this.timeline.t >= 1) this.timeline.set('tree');
-      else this.timeline.intro();
-      this.applyT();
+      this.awaitTree(this.options.reducedMotion());
     } else if (style) {
       this.restyle(style);
     }

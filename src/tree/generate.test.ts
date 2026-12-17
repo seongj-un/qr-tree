@@ -1,145 +1,84 @@
 import { describe, expect, it } from 'vitest';
-import { encodeQr } from '../qr';
-import { generateTree, MAX_VOXELS, treeScale } from './generate';
-import { createRng, hash3, hashString } from './random';
-import { VOXEL_KINDS, type TreeModel } from './types';
+import { hashText } from '../cells';
+import { PALETTE } from '../theme/palette';
+import { generateTree, MAX_TREE_INSTANCES } from './generate';
+import { DESIGN_LINKS } from './test-links';
+import type { TreeModel } from './types';
 
-const LINKS = Array.from({ length: 50 }, (_, i) => `https://example.com/item/${i + 1}`);
-const QR_SIZES = [21, 25, 29, 37, 45, 57, 61, 65, 101, 177];
+// Generation takes hundreds of milliseconds on a loaded runner: grow each link once.
+const grown = new Map<string, TreeModel>();
+const treeOf = (url: string): TreeModel => {
+  let model = grown.get(url);
+  if (!model) {
+    model = generateTree(url);
+    grown.set(url, model);
+  }
+  return model;
+};
 
-function qrSizeOf(url: string): number {
-  const result = encodeQr(url);
-  if (!result.ok) throw new Error(`did not encode: ${url}`);
-  return result.qr.size;
+/** A fingerprint of every piece and card, rounded so float noise cannot change it. */
+function fingerprint(model: TreeModel): string {
+  const r = (x: number): string => x.toFixed(3);
+  const wood = model.wood
+    .map((w) => [...w.a, ...w.b, w.r].map(r).join(',') + w.tag + w.color)
+    .join(';');
+  const leaves = model.leaves
+    .map((c) => [c.x, c.y, c.z, ...c.n, c.roll, c.size].map(r).join(',') + c.tone)
+    .join(';');
+  return `${model.wood.length}/${model.leaves.length}/${hashText(wood).toString(16)}/${hashText(leaves).toString(16)}`;
 }
-
-/** What a person would notice: height, width both ways, branch tips and rough mass. */
-function shapeOf(tree: TreeModel): string {
-  const { height, spanX, spanZ, branchTips, counts } = tree.stats;
-  const mass = Math.round((counts.trunk + counts.branch + counts.leaf) / 40);
-  return [height, spanX, spanZ, branchTips, mass].join(':');
-}
-
-describe('random', () => {
-  it('hashes and draws the same numbers every time', () => {
-    expect(hashString('https://a.io/')).toEqual(hashString('https://a.io/'));
-    expect(hashString('https://a.io/')).not.toEqual(hashString('https://a.io/x'));
-    const a = createRng(hashString('seed'));
-    const b = createRng(hashString('seed'));
-    expect(Array.from({ length: 5 }, () => a.next())).toEqual(
-      Array.from({ length: 5 }, () => b.next()),
-    );
-  });
-
-  it('stays in range', () => {
-    const rng = createRng(hashString('range'));
-    for (let i = 0; i < 1000; i++) {
-      const value = rng.next();
-      expect(value).toBeGreaterThanOrEqual(0);
-      expect(value).toBeLessThan(1);
-      const n = rng.int(2, 4);
-      expect(n === 2 || n === 3 || n === 4).toBe(true);
-    }
-    expect(hash3(1, 2, 3, 99)).toBe(hash3(1, 2, 3, 99));
-  });
-});
 
 describe('generateTree', () => {
-  it('gives the same tree for the same link', () => {
-    const url = 'https://github.com/seongj-un/qr-tree';
-    const size = qrSizeOf(url);
-    expect(generateTree(url, { qrSize: size })).toEqual(generateTree(url, { qrSize: size }));
-  });
-
-  it('gives at least 45 different shapes for 50 similar links', () => {
-    const shapes = new Set(
-      LINKS.map((url) => shapeOf(generateTree(url, { qrSize: qrSizeOf(url) }))),
-    );
-    console.log(`distinct shapes: ${shapes.size}/50`);
-    expect(shapes.size).toBeGreaterThanOrEqual(45);
-  });
-
-  it.each(QR_SIZES)(
-    'stays inside the QR symbol and under the voxel limit (%i modules)',
-    (qrSize) => {
-      for (const url of LINKS.slice(0, 12)) {
-        const tree = generateTree(url, { qrSize });
-        expect(tree.voxels.length).toBeLessThanOrEqual(MAX_VOXELS);
-        for (const v of tree.voxels) {
-          // Voxel x spans [x - 0.5, x + 0.5] tree units around the symbol center.
-          expect((Math.abs(v.x) + 0.5) * tree.unit).toBeLessThanOrEqual(qrSize / 2);
-          expect((Math.abs(v.z) + 0.5) * tree.unit).toBeLessThanOrEqual(qrSize / 2);
-          expect(v.y).toBeGreaterThanOrEqual(0);
-        }
-      }
-    },
-  );
-
-  it('honors a lower voxel limit by trimming leaves, never trunk or branches', () => {
-    const url = LINKS[3] ?? '';
-    const full = generateTree(url, { qrSize: 41 });
-    const small = generateTree(url, { qrSize: 41, maxVoxels: 800 });
-    expect(small.voxels.length).toBeLessThanOrEqual(800);
-    expect(small.stats.counts.trunk + small.stats.counts.branch).toBeGreaterThan(0);
-    expect(full.voxels.length).toBeGreaterThan(small.voxels.length);
-  });
-
-  it('has a trunk on the ground, a canopy, and every kind', () => {
-    for (const url of LINKS.slice(0, 10)) {
-      const tree = generateTree(url, { qrSize: 37 });
-      expect(
-        tree.voxels.some((v) => v.kind === 'trunk' && v.x === 0 && v.z === 0 && v.y === 0),
-      ).toBe(true);
-      for (const kind of VOXEL_KINDS) expect(tree.stats.counts[kind]).toBeGreaterThan(0);
-      expect(tree.stats.height).toBeGreaterThan(8);
+  it.each(DESIGN_LINKS)('grows $key within the 8,000 instance limit', ({ url }) => {
+    const model = treeOf(url);
+    expect(model.wood.length + model.leaves.length).toBeLessThanOrEqual(MAX_TREE_INSTANCES);
+    expect(model.density).toBe(PALETTE.tree.leaf.density);
+    // Design fix 6: about 200-270 wood pieces and 3,000-3,500 leaf cards per link.
+    expect(model.wood.length).toBeGreaterThan(150);
+    expect(model.leaves.length).toBeGreaterThan(2000);
+    expect(model.height).toBe(Math.round(PALETTE.voxel.treeLattice * PALETTE.tree.heightOfSlab));
+    for (const c of model.leaves) {
+      expect(Math.hypot(...c.n)).toBeCloseTo(1, 6);
+      expect([0, 1, 2]).toContain(c.tone);
+      expect(c.size).toBeGreaterThanOrEqual(PALETTE.tree.leaf.size[0]);
+      expect(c.size).toBeLessThanOrEqual(PALETTE.tree.leaf.size[1]);
+    }
+    for (const w of model.wood) {
+      expect(['trunk', 'branch', 'twig']).toContain(w.tag);
+      expect(w.r).toBeGreaterThan(0);
     }
   });
 
-  it('lists voxels by kind, then ascending rank, so a density is a prefix', () => {
-    const tree = generateTree(LINKS[0] ?? '', { qrSize: 37 });
-    const order = (k: string) => VOXEL_KINDS.indexOf(k as (typeof VOXEL_KINDS)[number]);
-    for (let i = 1; i < tree.voxels.length; i++) {
-      const a = tree.voxels[i - 1];
-      const b = tree.voxels[i];
-      if (!a || !b) continue;
-      expect(order(a.kind) < order(b.kind) || (a.kind === b.kind && a.rank <= b.rank)).toBe(true);
-      expect(b.rank >= 0 && b.rank < 1 && b.shade >= 0 && b.shade < 1).toBe(true);
-    }
+  it('grows the same tree for the same link, and another for another link', () => {
+    const url = DESIGN_LINKS[0]?.url ?? '';
+    expect(fingerprint(generateTree(url))).toBe(fingerprint(treeOf(url)));
+    expect(fingerprint(treeOf(DESIGN_LINKS[2]?.url ?? ''))).not.toBe(fingerprint(treeOf(url)));
   });
 
-  it('never puts two voxels in one cell', () => {
-    const tree = generateTree(LINKS[7] ?? '', { qrSize: 45 });
-    const cells = new Set(tree.voxels.map((v) => `${v.x},${v.y},${v.z}`));
-    expect(cells.size).toBe(tree.voxels.length);
+  it('starts the trunk with the root band and alternates the bark bands', () => {
+    const trunk = treeOf(DESIGN_LINKS[0]?.url ?? '').wood.filter((w) => w.tag === 'trunk');
+    expect(trunk[0]?.color).toBe(2);
+    trunk.slice(1).forEach((w, k) => expect(w.color).toBe((k + 1) % 2 ? 1 : 0));
   });
 
-  it('keeps the tree size flat across QR versions with bigger voxels', () => {
-    expect(treeScale(21)).toEqual({ unit: 1, radius: 8 });
-    expect(treeScale(37).unit).toBe(1);
-    expect(treeScale(177).unit).toBeGreaterThan(1);
-    expect(treeScale(177).radius).toBe(22);
+  it('lowers the leaf density, then thins the cards, to stay under a smaller limit', () => {
+    const url = DESIGN_LINKS[6]?.url ?? '';
+    const full = treeOf(url);
+    const limit = 2000;
+    const model = generateTree(url, { maxInstances: limit });
+    expect(model.wood.length + model.leaves.length).toBeLessThanOrEqual(limit);
+    expect(model.density).toBeLessThan(full.density);
+    expect(model.wood).toEqual(full.wood);
   });
 
-  it('generates one tree in under 50 ms on average', () => {
-    const sizes = LINKS.map(qrSizeOf);
-    generateTree(LINKS[0] ?? '', { qrSize: sizes[0] ?? 37 }); // warm up the JIT
-    const times: number[] = [];
-    const counts: number[] = [];
-    for (const [i, url] of LINKS.entries()) {
-      const start = performance.now();
-      const tree = generateTree(url, { qrSize: sizes[i] ?? 37 });
-      times.push(performance.now() - start);
-      counts.push(tree.voxels.length);
-    }
-    const mean = times.reduce((a, b) => a + b, 0) / times.length;
-    const sorted = [...times].sort((a, b) => a - b);
-    const p95 = sorted[Math.floor(sorted.length * 0.95)] ?? 0;
-    const max = sorted.at(-1) ?? 0;
-    const meanVoxels = Math.round(counts.reduce((a, b) => a + b, 0) / counts.length);
-    console.log(
-      `tree generation, ${LINKS.length} links: mean ${mean.toFixed(1)} ms, p95 ${p95.toFixed(1)} ms, ` +
-        `max ${max.toFixed(1)} ms, voxels mean ${meanVoxels}, max ${Math.max(...counts)}`,
-    );
-    expect(mean).toBeLessThan(50);
+  // Shared links show the tree these values pin. Regenerate them only on purpose (a new
+  // design version), and say in the PR that shared links grow a different tree.
+  it.each([
+    ['default', '249/3279/6c1d8c72/1013bc03'],
+    ['naver', '219/3074/a9554d95/4aeef8c2'],
+    ['long', '253/3463/f1d05ba9/8b89c237'],
+  ])('golden tree: %s', (key, expected) => {
+    const url = DESIGN_LINKS.find((l) => l.key === key)?.url ?? '';
+    expect(fingerprint(treeOf(url))).toBe(expected);
   });
 });

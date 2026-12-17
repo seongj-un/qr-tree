@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 6,
   "qr": {
     "ecc": "M",
     "eccFixed": true,
@@ -17,33 +17,89 @@
     "grassBand": 1,
     "treeLattice": 60
   },
+  "grass": {
+    "perModule": [7, 9],
+    "height": [0.5, 1.1],
+    "width": [0.34, 0.48],
+    "spread": 0.6,
+    "lean": [0.22, 0.55],
+    "tipFrom": 0.4,
+    "flatten": 0.6,
+    "albedo": 1.0
+  },
   "tree": {
     "heightOfSlab": 1.2,
     "trunkShare": 0.34,
     "leaderShare": 0.84,
-    "trunkRadius": [1.4, 1.0],
-    "leaderRadius": [0.9, 0.5],
+    "trunkRadius": [2.15, 1.75],
+    "leaderRadius": [1.15, 0.5],
     "lean": 0.4,
     "barkBand": 2,
     "mainBranches": [10, 12],
     "mainFrom": [0.24, 0.8],
     "mainElevationDeg": [16, 50],
     "mainReach": [0.66, 0.98],
-    "branchRadius": [0.75, 0.5],
+    "branchRadius": [0.45, 0.24],
+    "twigRadius": [0.24, 0.16],
+    "branchPiece": 4,
+    "branchColor": "dark",
     "subPerBranch": [4, 6],
     "subScale": 0.6,
     "clusterRadius": [4.2, 5.6],
     "clusterStretch": 1.3,
     "clusterHang": 0.5,
-    "curtain": [1, 1],
+    "curtain": [0, 1],
     "midClusters": [0.55, 0.8],
-    "shellInner": 0.26,
-    "fill": 0.7,
-    "gapNoise": 0.22,
-    "leafVoxelHeight": 0.72,
+    "gapNoise": 0.3,
+    "gapEdge": 0.3,
+    "clusterOverlap": 0.3,
+    "leaf": {
+      "shape": "maple5",
+      "size": [1.6, 2.1],
+      "grid": { "cell": 2, "close": 2, "fillColumns": true },
+      "perCell": [1.6, 0.5],
+      "patch": {
+        "minShare": 0.085,
+        "maxCrack": 0.17,
+        "res": 0.5,
+        "perUnit": 0.5,
+        "passes": 2,
+        "channel": { "above": 1.0, "widen": 1.5 }
+      },
+      "pushOut": [0.2, 0.8],
+      "sprig": { "share": 0.08, "out": [2.0, 3.2] },
+      "holes": {
+        "target": 0.038,
+        "res": 0.25,
+        "bandFrom": 20.5,
+        "max": 80,
+        "radius": [1.5, 2.1],
+        "spacing": 4.0,
+        "topShare": 0.5,
+        "edge": 0.25
+      },
+      "branchWindow": { "target": 0.011, "width": 0.8, "minReach": 0.35 },
+      "shellScale": 1.0,
+      "edge": 0,
+      "outward": 0.7,
+      "face": 1.0,
+      "lift": 0.5,
+      "jitter": 0.38,
+      "onBranch": 0.15,
+      "onTwig": 0.7,
+      "onBranchStep": 1,
+      "lightAbove": 0.25,
+      "shadeBelow": -0.5,
+      "flatten": 0.75,
+      "albedo": 1.1,
+      "window": { "height": 0.27, "halfWidth": 0.08 },
+      "density": 1,
+      "max": 14000
+    },
     "envelope": {
-      "radiusOfSlab": 0.54,
+      "radiusOfSlab": 0.48,
       "bottomShare": 0.11,
+      "frontBottomShare": 0.24,
       "widestAt": 0.4,
       "topRadiusShare": 0.16
     }
@@ -94,8 +150,9 @@
       "icon": "blossom",
       "leafLabel": "꽃 색",
       "grass": {
-        "blades": ["#BCE86A", "#A2DA52", "#88C842"],
-        "tip": "#EFA0BE",
+        "blades": ["#7ECE3E", "#70C238", "#8CD84C"],
+        "tipLight": "#B4E06A",
+        "tip": "#F0A2BC",
         "tipShare": 0.3,
         "flat": ["#2F7016", "#286A17", "#4D5805"]
       },
@@ -108,9 +165,9 @@
           {
             "id": "cherry",
             "label": "벚꽃",
-            "color": "#E992AE",
-            "shades": ["#FBD3E0", "#F2A7C0", "#DE89A6"],
-            "flat": ["#AB4366", "#AB3B61", "#9F375D"]
+            "color": "#F0868A",
+            "shades": ["#FFB2A8", "#FCA09A", "#EC8682"],
+            "flat": ["#AF4641", "#AD3E41", "#A3393E"]
           },
           {
             "id": "lilac",
@@ -155,7 +212,8 @@
       "icon": "sun",
       "leafLabel": "잎 색",
       "grass": {
-        "blades": ["#AEDE58", "#92D044", "#76BE36"],
+        "blades": ["#6CB43A", "#62AA34", "#78BC44"],
+        "tipLight": "#98CC5A",
         "tip": null,
         "tipShare": 0,
         "flat": ["#317729", "#2E702A", "#3F6512"]
@@ -209,7 +267,8 @@
       "icon": "rain",
       "leafLabel": "잎 색",
       "grass": {
-        "blades": ["#FFDA5A", "#F4C640", "#E2AE2E"],
+        "blades": ["#DDA634", "#D49A2C", "#E4B23E"],
+        "tipLight": "#EAC458",
         "tip": null,
         "tipShare": 0,
         "flat": ["#676600", "#5B6008", "#665500"]
