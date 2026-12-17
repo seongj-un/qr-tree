@@ -1,0 +1,251 @@
+import { describe, expect, it } from 'vitest';
+import {
+  FakeAudioContext,
+  FakeClock,
+  FakeFilter,
+  FakeGain,
+  FakeOscillator,
+  FakeVisibility,
+} from '../testing/fake-audio';
+import { SEASONS, type Season } from '../theme/seasons';
+import { AMBIENCE, createAmbience } from './ambience';
+import { dB } from './graph';
+import { LEVELS } from './voices';
+
+function setup(season: Season = 'spring') {
+  const clock = new FakeClock();
+  const visibility = new FakeVisibility();
+  const contexts: FakeAudioContext[] = [];
+  let seed = 12345;
+  const random = () => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
+  const ambience = createAmbience({
+    season,
+    createContext: () => {
+      const ctx = new FakeAudioContext(clock);
+      contexts.push(ctx);
+      return ctx as unknown as AudioContext;
+    },
+    scheduler: clock,
+    random,
+    visibility: visibility as unknown as Document,
+  });
+  const ctx = () => {
+    const only = contexts[0];
+    if (!only || contexts.length !== 1) throw new Error(`${contexts.length} contexts`);
+    return only;
+  };
+  const master = () => {
+    const masters = ctx().masters();
+    if (masters.length !== 1) throw new Error(`${masters.length} master gains`);
+    return masters[0] as FakeGain;
+  };
+  /** Season buses: gain nodes feeding the master. */
+  const buses = () =>
+    ctx().nodes.filter((n) => n instanceof FakeGain && n.outputs.has(master())) as FakeGain[];
+  return { clock, visibility, contexts, ambience, ctx, master, buses };
+}
+
+describe('ambience', () => {
+  it('creates nothing and plays nothing until it is turned on', () => {
+    const { ambience, contexts, clock } = setup();
+    expect(ambience.enabled).toBe(false);
+    ambience.setSeason('autumn');
+    ambience.playFold();
+    ambience.playUnfold();
+    clock.advance(30_000);
+    expect(contexts).toEqual([]);
+    expect(clock.active).toBe(0);
+  });
+
+  it.each(SEASONS)('fades %s in over 1.5 s and never sets the master above 0.25', (season) => {
+    const { ambience, ctx, master, clock } = setup(season);
+    clock.advance(1000);
+    ambience.setEnabled(true);
+    expect(ctx().state).toBe('running');
+    expect(master().gain.last()).toEqual({
+      kind: 'linear',
+      value: AMBIENCE.masterGain,
+      time: 1 + AMBIENCE.fadeInS,
+    });
+    clock.advance(30_000);
+    expect(master().gain.max()).toBeLessThanOrEqual(0.25);
+    expect(ctx().live().length).toBeGreaterThan(3);
+  });
+
+  it.each(SEASONS)('fades %s out over 0.6 s, then leaves no nodes and no timers', (season) => {
+    const { ambience, ctx, master, clock } = setup(season);
+    ambience.setEnabled(true);
+    clock.advance(25_000);
+    expect(clock.active).toBeGreaterThan(0);
+    const gainNode = master();
+    ambience.setEnabled(false);
+    expect(gainNode.gain.last()).toEqual({ kind: 'linear', value: 0, time: 25.6 });
+    clock.advance(650);
+    expect(ctx().live()).toEqual([]);
+    expect(clock.active).toBe(0);
+    expect(ctx().state).toBe('suspended');
+    clock.advance(30_000);
+    expect(ctx().live()).toEqual([]);
+  });
+
+  it('crossfades seasons over 2 s, then drops every node of the old season', () => {
+    const { ambience, ctx, master, buses, clock } = setup('spring');
+    ambience.setEnabled(true);
+    clock.advance(12_000);
+    const [spring] = buses();
+    const springNodes = new Set(
+      ctx()
+        .live()
+        .filter((n) => n !== master()),
+    );
+    ambience.setSeason('autumn');
+    const [, autumn] = buses();
+    expect(spring?.gain.last()).toEqual({ kind: 'linear', value: 0, time: 14 });
+    expect(autumn?.gain.last()).toEqual({ kind: 'linear', value: 1, time: 14 });
+    clock.advance(2100);
+    expect(buses()).toEqual([autumn]);
+    expect(
+      ctx()
+        .live()
+        .filter((n) => springNodes.has(n)),
+    ).toEqual([]);
+    clock.advance(10_000);
+    expect(buses()).toEqual([autumn]);
+  });
+
+  it('keeps one season after rapid changes', () => {
+    const { ambience, buses, clock } = setup('spring');
+    ambience.setEnabled(true);
+    clock.advance(3000);
+    ambience.setSeason('summer');
+    clock.advance(100);
+    ambience.setSeason('autumn');
+    clock.advance(100);
+    ambience.setSeason('spring');
+    clock.advance(2100);
+    expect(buses()).toHaveLength(1);
+  });
+
+  it('stops while the tab is hidden and fades back in when it is shown', () => {
+    const { ambience, ctx, master, visibility, clock } = setup('autumn');
+    ambience.setEnabled(true);
+    clock.advance(5000);
+    visibility.set('hidden');
+    expect(ctx().state).toBe('suspended');
+    expect(ctx().live()).toEqual([]);
+    expect(clock.active).toBe(0);
+    clock.advance(60_000);
+    expect(ctx().live()).toEqual([]);
+    expect(clock.active).toBe(0);
+    visibility.set('visible');
+    expect(ctx().state).toBe('running');
+    expect(master().gain.last()).toMatchObject({ value: 0.25, time: 65 + AMBIENCE.fadeInS });
+    expect(clock.active).toBeGreaterThan(0);
+  });
+
+  it('does not start while hidden, and starts when shown if it was turned on', () => {
+    const { ambience, contexts, visibility, clock, ctx } = setup();
+    visibility.set('hidden');
+    ambience.setEnabled(true);
+    expect(contexts).toEqual([]);
+    visibility.set('visible');
+    clock.advance(100);
+    expect(ctx().state).toBe('running');
+  });
+
+  it('turned on again during the fade-out keeps one graph and the birds come back', () => {
+    const { ambience, ctx, master, clock } = setup('spring');
+    ambience.setEnabled(true);
+    clock.advance(4000);
+    ambience.setEnabled(false);
+    clock.advance(300);
+    ambience.setEnabled(true);
+    expect(master().gain.last()).toMatchObject({ value: 0.25 });
+    const before = ctx().nodes.length;
+    clock.advance(20_000);
+    const chirps = ctx()
+      .nodes.slice(before)
+      .filter((n) => n instanceof FakeOscillator && n.frequency.events.length > 0);
+    expect(chirps.length).toBeGreaterThan(0);
+    expect(ctx().masters()).toHaveLength(1);
+  });
+
+  it('plays the fold and unfold sounds only while on, and frees them afterwards', () => {
+    const { ambience, ctx, master, contexts, clock } = setup();
+    ambience.playFold();
+    expect(contexts).toEqual([]);
+    ambience.setEnabled(true);
+    clock.advance(2000);
+    const before = new Set(ctx().nodes);
+    ambience.playFold();
+    const made = ctx().nodes.filter((n) => !before.has(n));
+    const rustle = made.find((n): n is FakeFilter => n instanceof FakeFilter);
+    expect(rustle?.frequency.events).toEqual([
+      { kind: 'set', value: 3000, time: 2 },
+      { kind: 'exp', value: 700, time: 2 + AMBIENCE.foldRustleS },
+    ]);
+    const knock = made.find((n): n is FakeOscillator => n instanceof FakeOscillator);
+    expect(knock?.frequency.value).toBe(120);
+    expect(knock?.startedAt).toBeCloseTo(2 + AMBIENCE.foldKnockAtS, 9);
+    for (const node of made) {
+      if (node instanceof FakeGain) expect(node.gain.max()).toBeLessThanOrEqual(dB(-28));
+    }
+    expect(made.some((n) => n.outputs.has(master()))).toBe(true);
+    clock.advance(1000);
+    expect(made.filter((n) => n.outputs.size > 0)).toEqual([]);
+  });
+
+  it('chirps in spring: 2.8 to 4.2 kHz at -24 dB, a burst every 5-11 s', () => {
+    const { ambience, ctx, clock } = setup('spring');
+    ambience.setEnabled(true);
+    clock.advance(60_000);
+    const chirps = ctx().nodes.filter(
+      (n): n is FakeOscillator => n instanceof FakeOscillator && n.frequency.events.length === 2,
+    );
+    for (const chirp of chirps) {
+      const [from, to] = chirp.frequency.events;
+      expect(from).toMatchObject({ kind: 'set', value: 2800 });
+      expect(to).toMatchObject({ kind: 'exp', value: 4200 });
+      const length = (to?.time ?? 0) - (from?.time ?? 0);
+      expect(length).toBeGreaterThanOrEqual(0.06);
+      expect(length).toBeLessThanOrEqual(0.14);
+    }
+    // 60 s at one burst per 5-11 s, 2-4 chirps each.
+    expect(chirps.length).toBeGreaterThanOrEqual(5 * 2);
+    expect(chirps.length).toBeLessThanOrEqual(13 * 4);
+    const envelopes = ctx().nodes.filter(
+      (n): n is FakeGain => n instanceof FakeGain && n.gain.max() === LEVELS.springBird,
+    );
+    expect(envelopes.length).toBe(chirps.length);
+  });
+
+  it('dispose closes the context, stops listening and ignores later calls', () => {
+    const { ambience, ctx, visibility, clock } = setup();
+    ambience.setEnabled(true);
+    clock.advance(5000);
+    ambience.dispose();
+    expect(ctx().state).toBe('closed');
+    expect(ctx().live()).toEqual([]);
+    expect(clock.active).toBe(0);
+    expect(visibility.listenerCount).toBe(0);
+    ambience.setEnabled(true);
+    ambience.playFold();
+    expect(ctx().live()).toEqual([]);
+  });
+
+  it('uses the levels from the design', () => {
+    expect(LEVELS.springWind).toBeCloseTo(0.0316, 4);
+    expect(LEVELS.springBird).toBeCloseTo(0.0631, 4);
+    expect(LEVELS.summerInsects).toBeCloseTo(0.0158, 4);
+    expect(LEVELS.autumnDrop).toBeCloseTo(0.02, 4);
+    expect(AMBIENCE).toMatchObject({
+      masterGain: 0.25,
+      fadeInS: 1.5,
+      fadeOutS: 0.6,
+      crossfadeS: 2,
+    });
+  });
+});
