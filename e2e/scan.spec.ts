@@ -173,6 +173,40 @@ test('a pixel ratio change alone redraws the flat QR at the new resolution', asy
   expectOnlyPalette(png);
 });
 
+test('at a fractional pixel ratio the flat QR still reaches the screen 1:1', async ({
+  page,
+}, testInfo) => {
+  // A laptop at 125 % and a phone at 2.625: CSS lengths round to 1/64 px, so the canvas
+  // is not a whole number of device pixels by its CSS size alone.
+  const dpr = testInfo.project.name === 'desktop-1440' ? 1.25 : 2.625;
+  const viewport = page.viewportSize();
+  if (!viewport) throw new Error('no viewport');
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setDeviceMetricsOverride', {
+    width: viewport.width,
+    height: viewport.height,
+    deviceScaleFactor: dpr,
+    mobile: false,
+  });
+  const link = scanCase('limit');
+  await openLink(page, link.input);
+  await turn(page);
+  await waitIdle(page, 'qr');
+  // The buffer is the size the canvas covers on screen, to the device pixel.
+  const size = await page.locator('#scene-canvas').evaluate((c: HTMLCanvasElement) => {
+    const rect = c.getBoundingClientRect();
+    return {
+      dx: c.width - rect.width * devicePixelRatio,
+      dy: c.height - rect.height * devicePixelRatio,
+    };
+  });
+  expect(Math.abs(size.dx)).toBeLessThan(0.5);
+  expect(Math.abs(size.dy)).toBeLessThan(0.5);
+  const png = await capture(page);
+  expect(decode(png)).toBe(link.expected);
+  expectOnlyPalette(png);
+});
+
 /**
  * Press the stage and count the animation frames drawn until the scene is idle.
  * Counting frames, not milliseconds, keeps the check independent of how busy the

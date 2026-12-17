@@ -73,8 +73,9 @@ export function placeOnDevicePixels(
     },
     dpr,
   );
-  // CSS lengths are kept in 1/64 px steps, so n/dpr is not always exact; the error is
-  // far under half a device pixel and the browser's own pixel snapping absorbs it.
+  // CSS lengths are kept in 1/64 px steps, so n/dpr is not always exact (633.6 becomes
+  // 633.59375 at 1.25). The browser then scales the buffer by a hair and mixes the module
+  // edges; Stage reads the covered device pixels back (device-pixel-content-box).
   const style = canvas.style;
   style.position = 'absolute';
   style.left = `${box.offsetX}px`;
