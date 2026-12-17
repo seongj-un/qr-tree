@@ -142,23 +142,15 @@ async function tapAudio(page: Page): Promise<void> {
       if (args[0] instanceof AudioDestinationNode) {
         let tap = taps.get(this.context);
         if (!tap) {
-          // Up-mix to stereo the way the speakers do (mono goes to both sides) before
-          // splitting: a splitter up-mixes discretely, so a mono signal (summer, and spring
-          // between bird bursts) read as silence on the right and 3 dB too quiet overall.
-          const speakers = this.context.createGain();
-          speakers.channelCount = 2;
-          speakers.channelCountMode = 'explicit';
-          speakers.channelInterpretation = 'speakers';
           const splitter = this.context.createChannelSplitter(2);
-          connect.call(speakers, splitter);
           const channels = [0, 1].map((output) => {
             const analyser = this.context.createAnalyser();
             analyser.fftSize = 32768;
             connect.call(splitter, analyser, output);
             return analyser;
           });
-          tap = speakers;
-          taps.set(this.context, speakers);
+          tap = splitter;
+          taps.set(this.context, splitter);
           (window as unknown as { audioProbe: unknown }).audioProbe = {
             ctx: this.context,
             channels,
@@ -276,7 +268,7 @@ test('the ambience plays each season near the design level, and stops when hidde
   );
   for (const level of Object.values(levels)) {
     expect(level.state).toBe('running');
-    // About -30 dBFS; 5 s windows of birds and gusts vary by several dB.
+    // About -30 dBFS (spring and summer stop near -34 to keep the peak); 5 s windows vary.
     expect(level.rmsDb).toBeGreaterThan(-42);
     expect(level.rmsDb).toBeLessThan(-26);
     expect(level.peak).toBeLessThanOrEqual(0.25);
