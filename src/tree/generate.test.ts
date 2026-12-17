@@ -28,7 +28,8 @@ function fingerprint(model: TreeModel): string {
   return `${model.wood.length}/${model.leaves.length}/${hashText(wood).toString(16)}/${hashText(leaves).toString(16)}`;
 }
 
-describe('generateTree', () => {
+// One tree takes about 1-2 s on a loaded runner; the density test grows up to four.
+describe('generateTree', { timeout: 30_000 }, () => {
   it.each(DESIGN_LINKS)('grows $key within the 8,000 instance limit', ({ url }) => {
     const model = treeOf(url);
     expect(model.wood.length + model.leaves.length).toBeLessThanOrEqual(MAX_TREE_INSTANCES);
