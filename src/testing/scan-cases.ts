@@ -1,4 +1,4 @@
-import { MAX_BYTES } from '../qr';
+import { MAX_LINK_CHARS } from '../qr';
 
 /** Links every scan test (unit and e2e) must round-trip through a QR code. */
 export interface ScanCase {
@@ -9,14 +9,16 @@ export interface ScanCase {
   expected: string;
 }
 
+/** A realistic campaign link just under the 200-character limit (199). */
 const LONG_PATH = 'https://example.com/projects/voxel-tree/releases/2026/12/notes';
 const LONG_QUERY =
   '?utm_source=newsletter&utm_medium=email&utm_campaign=winter-launch-2026' +
-  '&ref=homepage-banner&lang=ko&theme=light&session=4f9c2a1e7b3d4c5e8f6a0b1c2d3e4f5a';
+  '&ref=homepage-banner&lang=ko&theme=light&session=4f9c2a1e7b3d4c5e8';
 const longLink = `${LONG_PATH}${LONG_QUERY}`;
 
+/** Exactly 200 characters: the longest link the app accepts (a version 10 code at M). */
 const limitPrefix = 'https://example.com/';
-const limitLink = limitPrefix + 'a'.repeat(MAX_BYTES.L - limitPrefix.length);
+const limitLink = limitPrefix + 'a'.repeat(MAX_LINK_CHARS - limitPrefix.length);
 
 export const SCAN_CASES: readonly ScanCase[] = [
   { name: 'short', input: 'qr.io', expected: 'https://qr.io/' },

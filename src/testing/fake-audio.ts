@@ -154,13 +154,23 @@ export class FakeAudioContext {
     const data = new Float32Array(length);
     return { length, getChannelData: () => data };
   }
+  /**
+   * As in the Web Audio spec, suspend() and resume() only queue a control message: the
+   * state changes later (here, in a microtask), in call order, so the last call wins.
+   * Code that reads `state` right after one of them sees the old value.
+   */
+  private pending: Promise<void> = Promise.resolve();
+  private change(state: 'suspended' | 'running'): Promise<void> {
+    this.pending = this.pending.then(() => {
+      if (this.state !== 'closed') this.state = state;
+    });
+    return this.pending;
+  }
   resume() {
-    if (this.state !== 'closed') this.state = 'running';
-    return Promise.resolve();
+    return this.change('running');
   }
   suspend() {
-    if (this.state !== 'closed') this.state = 'suspended';
-    return Promise.resolve();
+    return this.change('suspended');
   }
   close() {
     this.state = 'closed';

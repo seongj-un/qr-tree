@@ -1,0 +1,255 @@
+import { expect, test } from '@playwright/test';
+import { DEFAULT_LINK } from '../src/share';
+import { scanCase } from '../src/testing/scan-cases';
+import {
+  capture,
+  decode,
+  expectOnlyPalette,
+  flatCanvas,
+  linkInput,
+  openLink,
+  overflowX,
+  pill,
+  stage,
+  turn,
+  waitIdle,
+  watchProblems,
+} from './helpers';
+
+const hash = (page: import('@playwright/test').Page) => page.evaluate(() => location.hash);
+
+test('the layout fits: design stage size, no overflow down to 320 px', async ({
+  page,
+}, testInfo) => {
+  const problems = watchProblems(page);
+  await openLink(page, scanCase('short').input);
+  const box = await stage(page).boundingBox();
+  const expected =
+    testInfo.project.name === 'desktop-1440'
+      ? { width: 1440, height: 634 }
+      : { width: 360, height: 522 };
+  expect({ width: box?.width, height: box?.height }).toEqual(expected);
+  expect(await overflowX(page)).toBe(0);
+
+  // Spring has six color dots, the most of any season.
+  await page.setViewportSize({ width: 320, height: 640 });
+  await expect(page.locator('#dots .dot')).toHaveCount(6);
+  expect(await overflowX(page)).toBe(0);
+  for (const id of ['url', 'share', 'sound']) {
+    const rect = await page.locator(`#${id}`).boundingBox();
+    expect(rect && rect.x + rect.width, id).toBeLessThanOrEqual(320);
+  }
+  expect(problems).toEqual([]);
+});
+
+test('every control has a name and touch targets are at least 44 px', async ({ page }) => {
+  await openLink(page, scanCase('short').input);
+  const unnamed = await page.evaluate(() =>
+    [...document.querySelectorAll('button, input, [role="radio"], [role="button"]')]
+      .filter((el) => {
+        const label = el.getAttribute('aria-label') ?? '';
+        const labelledBy = el.getAttribute('aria-labelledby');
+        const byLabel = el instanceof HTMLInputElement && (el.labels?.[0]?.textContent ?? '');
+        const text = el.textContent ?? '';
+        return !`${label}${labelledBy ?? ''}${byLabel || ''}${text}`.trim();
+      })
+      .map((el) => `${el.tagName.toLowerCase()}#${el.id}.${el.className}`),
+  );
+  expect(unnamed).toEqual([]);
+
+  // Buttons are 48-52 px; the pill and the dots reach 44 px through ::before.
+  const hit = await page.evaluate(() => {
+    const size = (el: Element) => {
+      const before = getComputedStyle(el, '::before');
+      const rect = el.getBoundingClientRect();
+      const top = parseFloat(before.top) || 0;
+      const left = parseFloat(before.left) || 0;
+      const grow = (v: number) => (v < 0 ? -2 * v : 0);
+      return before.content === 'none' || before.position !== 'absolute'
+        ? [rect.width, rect.height]
+        : [rect.width + grow(left), rect.height + grow(top)];
+    };
+    return [...document.querySelectorAll('#pill, .dot, .tab, #sound, #share')].map((el) =>
+      Math.min(...size(el)),
+    );
+  });
+  for (const side of hit) expect(side).toBeGreaterThanOrEqual(44);
+});
+
+test('the link field plants on Enter, and shows errors without touching the tree', async ({
+  page,
+}) => {
+  const problems = watchProblems(page);
+  await openLink(page, scanCase('short').input);
+  const input = linkInput(page);
+  // Opening a link does not rewrite the address; only planting or a style change does.
+  const before = await hash(page);
+
+  // Invalid: error pill tied to the field, focus stays, the tree and the hash do not change.
+  await input.fill('나무 심는 날');
+  await input.press('Enter');
+  await expect(pill(page)).toHaveText('링크 형식이 아니에요');
+  await expect(pill(page)).toHaveAttribute('id', 'url-error');
+  await expect(input).toHaveAttribute('aria-invalid', 'true');
+  await expect(input).toHaveAttribute('aria-describedby', 'url-error');
+  await expect(input).toBeFocused();
+  await expect(page.locator('#announcer')).toHaveText('링크 형식이 아니에요');
+  expect(await hash(page)).toBe(before);
+
+  // Typing clears the error.
+  await input.press('End');
+  await input.pressSequentially('x');
+  await expect(pill(page)).toHaveText('나무를 누르면 QR 코드가 보여요');
+  await expect(input).not.toHaveAttribute('aria-invalid', 'true');
+
+  // Too long: the counter turns red from 201, the error names the limit.
+  const long = `https://example.com/${'a'.repeat(181)}`;
+  await input.fill(long);
+  await expect(page.locator('#count')).toHaveText('201/200');
+  await expect(page.locator('#field')).toHaveClass(/is-over/);
+  await input.press('Enter');
+  await expect(pill(page)).toHaveText('링크가 너무 길어요 · 200자까지');
+
+  // Empty, then leaving the field: quietly back to the current link.
+  await input.fill('');
+  await input.blur();
+  await expect(input).toHaveValue('https://qr.io/');
+  await expect(pill(page)).toHaveText('나무를 누르면 QR 코드가 보여요');
+
+  // Valid on Enter: planted, focus leaves the field (a phone keyboard closes).
+  await input.fill('  example.com/typed?x=1 ');
+  await input.press('Enter');
+  await expect(input).toHaveValue('https://example.com/typed?x=1');
+  await expect(input).not.toBeFocused();
+  expect(await hash(page)).toBe(
+    `#u=${encodeURIComponent('https://example.com/typed?x=1')}&s=spring&c=cherry`,
+  );
+  await waitIdle(page, 'tree');
+  expect(problems).toEqual([]);
+});
+
+test('leaving the field plants a changed link; in the QR view it grows back to a tree', async ({
+  page,
+}) => {
+  await openLink(page, scanCase('short').input);
+  await turn(page);
+  await waitIdle(page, 'qr');
+  const input = linkInput(page);
+  await input.fill('example.com/left');
+  await input.blur();
+  await waitIdle(page, 'tree');
+  expect(await hash(page)).toContain(encodeURIComponent('https://example.com/left'));
+  await turn(page);
+  await waitIdle(page, 'qr');
+  expect(decode(await capture(page))).toBe('https://example.com/left');
+});
+
+test('the save and share menu works from the keyboard', async ({ page }) => {
+  await openLink(page, scanCase('short').input);
+  const share = page.locator('#share');
+  await share.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(share).toHaveAttribute('aria-expanded', 'true');
+  const items = page.locator('#share-menu [role="menuitem"]');
+  await expect(items).toHaveText(['QR 이미지 저장', '장면 이미지 저장', '공유 링크 복사']);
+  await expect(items.nth(0)).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(items.nth(1)).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
+  await expect(items.nth(2)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#share-menu')).toHaveCount(0);
+  await expect(share).toBeFocused();
+  await expect(share).toHaveAttribute('aria-expanded', 'false');
+
+  // A click outside (the empty page beside the controls) closes it too.
+  await share.click();
+  await expect(page.locator('#share-menu')).toHaveCount(1);
+  const viewport = page.viewportSize();
+  await page.mouse.click(5, (viewport?.height ?? 600) - 5);
+  await expect(page.locator('#share-menu')).toHaveCount(0);
+  await expect(share).toBeFocused();
+});
+
+test('seasons and colors are radio groups: arrows move, the hash and dots follow', async ({
+  page,
+}) => {
+  await openLink(page, scanCase('short').input);
+  const spring = page.locator('#seasons [data-id="spring"]');
+  await spring.focus();
+  await page.keyboard.press('ArrowRight');
+  const summer = page.locator('#seasons [data-id="summer"]');
+  await expect(summer).toBeFocused();
+  await expect(summer).toHaveAttribute('aria-checked', 'true');
+  await expect(spring).toHaveAttribute('tabindex', '-1');
+  await expect(page.locator('#dots .dot')).toHaveCount(5);
+  await expect(page.locator('#leaf-label')).toHaveText('잎 색');
+  await expect.poll(() => hash(page)).toContain('&s=summer&c=green');
+
+  const deep = page.locator('#dots [data-id="deep"]');
+  await page.locator('#dots [data-id="green"]').focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(deep).toBeFocused();
+  await expect(deep).toHaveAttribute('aria-checked', 'true');
+  await expect.poll(() => hash(page)).toContain('&s=summer&c=deep');
+
+  // Each season remembers its last color.
+  await page.locator('#seasons [data-id="spring"]').click();
+  await page.locator('#dots [data-id="lilac"]').click();
+  await page.locator('#seasons [data-id="summer"]').click();
+  await expect(deep).toHaveAttribute('aria-checked', 'true');
+  await page.locator('#seasons [data-id="spring"]').click();
+  await expect(page.locator('#dots [data-id="lilac"]')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('#leaf-label')).toHaveText('꽃 색');
+});
+
+test('the sound button is a toggle', async ({ page }) => {
+  await openLink(page, scanCase('short').input);
+  const sound = page.locator('#sound');
+  await expect(sound).toHaveAttribute('aria-pressed', 'false');
+  await expect(sound).toHaveAttribute('aria-label', '배경음');
+  await sound.click();
+  await expect(sound).toHaveAttribute('aria-pressed', 'true');
+  await sound.click();
+  await expect(sound).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('a small stage shows the upright 2D code and says why', async ({ page }) => {
+  const problems = watchProblems(page);
+  const link = scanCase('query');
+  await openLink(page, link.input, '&s=autumn&c=crimson');
+  await page.setViewportSize({ width: 270, height: 640 });
+  await expect(stage(page)).toHaveAttribute('data-view', 'flat2d');
+  await expect(pill(page)).toHaveText('창이 작아 QR 코드만 보여요');
+  await expect(stage(page)).not.toHaveAttribute('role', 'button');
+  await expect(stage(page)).not.toHaveAttribute('tabindex', /.*/);
+  await expect(flatCanvas(page)).toHaveAttribute('aria-label', `QR 코드: ${link.expected}`);
+  const png = await capture(page, flatCanvas(page));
+  expect(decode(png)).toBe(link.expected);
+  expectOnlyPalette(png, 'autumn', 'crimson');
+
+  await page.setViewportSize({ width: 360, height: 800 });
+  await expect(stage(page)).toHaveAttribute('data-view', 'scene');
+  await expect(stage(page)).toHaveAttribute('role', 'button');
+  await expect(pill(page)).toHaveText(/누르면/);
+  expect(problems).toEqual([]);
+});
+
+test('the brand goes back to the default link and spring', async ({ page }) => {
+  await openLink(page, scanCase('short').input, '&s=autumn&c=red');
+  await page.locator('#brand').click();
+  await expect(linkInput(page)).toHaveValue(DEFAULT_LINK);
+  await expect
+    .poll(() => hash(page))
+    .toBe(`#u=${encodeURIComponent(DEFAULT_LINK)}&s=spring&c=cherry`);
+  await waitIdle(page, 'tree');
+});
+
+test('an invalid share hash falls back to the default link', async ({ page }) => {
+  await page.goto(`./#u=${encodeURIComponent('javascript:alert(1)')}&s=winter&c=constructor`);
+  await waitIdle(page, 'tree');
+  await expect(linkInput(page)).toHaveValue(DEFAULT_LINK);
+  await expect(page.locator('#seasons [data-id="spring"]')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('#dots [data-id="cherry"]')).toHaveAttribute('aria-checked', 'true');
+});

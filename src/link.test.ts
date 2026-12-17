@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeLink } from './link';
-import { MAX_BYTES } from './qr';
+import { linkLength, normalizeLink } from './link';
+import { encodeQr, MAX_LINK_CHARS } from './qr';
 
 describe('normalizeLink', () => {
   it('trims and adds https:// when the scheme is missing', () => {
@@ -63,21 +63,31 @@ describe('normalizeLink', () => {
     expect(normalizeLink(input)).toEqual({ ok: false, reason: 'not-a-link' });
   });
 
-  it('accepts a link exactly at QR capacity and rejects one byte more', () => {
+  it('accepts a link of exactly 200 characters and rejects 201', () => {
     const prefix = 'https://example.com/';
-    const atLimit = prefix + 'a'.repeat(MAX_BYTES.L - prefix.length);
+    const atLimit = prefix + 'a'.repeat(MAX_LINK_CHARS - prefix.length);
+    expect(atLimit).toHaveLength(200);
     expect(normalizeLink(atLimit)).toEqual({ ok: true, url: atLimit });
     expect(normalizeLink(`${atLimit}a`)).toEqual({ ok: false, reason: 'too-long' });
   });
 
-  it('counts the normalized length: percent-encoding can push a link over capacity', () => {
+  it('counts the normalized length: https:// and percent-encoding count too', () => {
     // Each Hangul syllable becomes 9 ASCII characters (%XX%XX%XX).
     const prefix = 'https://example.com/';
-    const syllables = Math.floor((MAX_BYTES.L - prefix.length) / 9) + 1;
+    const syllables = Math.floor((MAX_LINK_CHARS - prefix.length) / 9) + 1;
     expect(normalizeLink(prefix + '가'.repeat(syllables))).toEqual({
       ok: false,
       reason: 'too-long',
     });
+    const bare = `example.com/${'a'.repeat(MAX_LINK_CHARS - 'https://example.com/'.length + 1)}`;
+    expect(bare.length).toBeLessThan(200);
+    expect(normalizeLink(bare)).toEqual({ ok: false, reason: 'too-long' });
+  });
+
+  it('every accepted link fits a version 10 code at level M', () => {
+    const atLimit = `https://example.com/${'a'.repeat(180)}`;
+    const result = encodeQr(atLimit);
+    expect(result.ok && result.qr.version).toBe(10);
   });
 
   it('rejects absurdly long input without parsing it', () => {
@@ -85,5 +95,17 @@ describe('normalizeLink', () => {
       ok: false,
       reason: 'too-long',
     });
+  });
+});
+
+describe('linkLength', () => {
+  it.each([
+    ['naver.com', 'https://naver.com/'.length],
+    ['  https://a.io/x  ', 'https://a.io/x'.length],
+    ['ko.wikipedia.org/wiki/나무', 'https://ko.wikipedia.org/wiki/%EB%82%98%EB%AC%B4'.length],
+    ['나무 심는 날', '나무 심는 날'.length],
+    ['', 0],
+  ])('%j counts %i', (input, length) => {
+    expect(linkLength(input)).toBe(length);
   });
 });

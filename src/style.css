@@ -1,4 +1,50 @@
-/* Bare layout only: the visual design comes later (Apollo-Jun). */
+/*
+ * The screen from Apollo-Jun's design handoff (design/qr-tree/handoff.md, "화면"):
+ * a stage on top, one control cluster under it. Values come from palette.json `ui`.
+ */
+
+/* A subset of Pretendard Variable (OFL), renamed; see assets/fonts/OFL.txt. */
+@font-face {
+  font-family: 'QR Tree Sans';
+  src: url('./assets/fonts/qr-tree-sans.woff2') format('woff2');
+  font-weight: 45 930;
+  font-display: block;
+}
+
+:root {
+  --bg: #f3ede1;
+  --field: #fff9f2;
+  --field-border: #8e8276;
+  --tab: #f9f4ea;
+  --tab-hover: #f1e8db;
+  --tab-active: #eadbc8;
+  --ink: #2a231d;
+  --ink-2: #5f5348;
+  --ink-3: #776a5f;
+  --pill: #f8f1e7;
+  --pill-border: #e2d6c7;
+  --accent: #b05e28;
+  --accent-hover: #9a5020;
+  --danger: #b42318;
+  --danger-tint: #fbeae5;
+  --danger-border: #f0c5bc;
+  --popover: #fffcf8;
+  --popover-border: #e6dccf;
+  --menu-hover: #f3eadf;
+  --status: #2a231d;
+  --status-icon: #f2c08f;
+  --vignette: rgba(96, 84, 72, 0.16);
+
+  --r-control: 12px;
+  --control: 52px;
+  --dot: 30px;
+  --dot-gap: 10px;
+  --cluster: 640px;
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --font:
+    'QR Tree Sans', Pretendard, -apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
+}
 
 *,
 *::before,
@@ -9,89 +55,504 @@
 html,
 body {
   margin: 0;
-  height: 100%;
 }
 
 body {
-  font-family: system-ui, sans-serif;
+  font-family: var(--font);
+  color: var(--ink);
+  background: var(--bg);
+  word-break: keep-all;
+  -webkit-font-smoothing: antialiased;
 }
 
+::selection {
+  background: #ebcfb6;
+  color: var(--ink);
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ---------- shell: the stage on top, one control cluster under it ---------- */
 .app {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  height: 100dvh;
-  padding: 8px;
-}
-
-.app-title {
-  margin: 0;
-  font-size: 1.25rem;
-}
-
-.link-form {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.link-form input {
-  flex: 1 1 200px;
-  min-width: 0;
-  font: inherit;
-  padding: 6px 8px;
-}
-
-.check-tools {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-/* A fixed line height: with `normal`, a taller fallback font for Korean text grows the
-   line when a message arrives, and the scene above it shrinks. */
-.tool-status {
-  flex-basis: 100%;
-  line-height: 1.5;
-  min-height: 1.5em;
-}
-
-.link-form button,
-.scene-controls button,
-.check-tools button,
-.check-tools select {
-  font: inherit;
-  padding: 6px 12px;
-}
-
-.link-error {
-  flex-basis: 100%;
-  margin: 0;
-  min-height: 1.25em;
-}
-
-.scene {
-  flex: 1 1 auto;
-  min-height: 280px;
   position: relative;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  height: 100vh;
+  height: 100dvh;
+  min-height: 560px;
 }
 
-.scene-canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
-  touch-action: manipulation;
+.brand {
+  position: absolute;
+  top: 22px;
+  left: 28px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 650;
+  letter-spacing: -0.005em;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.brand svg {
+  flex: none;
+}
+
+.stage {
+  position: relative;
+  margin-top: 16px;
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.stage[role='button'] {
   cursor: pointer;
 }
 
-.scene-controls {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+.stage:focus-visible {
+  outline-offset: -4px;
 }
 
-.fallback-note {
+/* Blur and zoom during the transition go on this box, never on the cluster. */
+.stage-view {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 50%;
+}
+
+.stage canvas {
+  display: block;
+}
+
+.rain-canvas {
+  pointer-events: none;
+}
+
+.vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(ellipse at 50% 45%, transparent 45%, var(--vignette));
+}
+
+/* ---------- control cluster ---------- */
+.dock {
+  width: min(var(--cluster), calc(100% - 32px));
+  margin: 0 auto;
+  padding: 10px 0 32px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+/* Fixed height: swapping hint, done, error and info never moves the stage. */
+.pill-slot {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 34px;
+  margin-bottom: 8px;
+  min-width: 0;
+}
+
+.pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 34px;
+  padding: 0 14px;
   margin: 0;
+  border: 1px solid var(--pill-border);
+  border-radius: 999px;
+  background: var(--pill);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--ink-2);
+  white-space: nowrap;
+  transition:
+    background-color 160ms var(--ease-out),
+    color 160ms var(--ease-out),
+    border-color 160ms var(--ease-out);
+}
+
+.pill span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pill svg {
+  flex: none;
+}
+
+/* 44 px touch height, 34 px visible. */
+button.pill::before {
+  content: '';
+  position: absolute;
+  inset: -5px 0;
+}
+
+button.pill:hover {
+  background: var(--tab-hover);
+  color: var(--ink);
+}
+
+p.pill {
+  cursor: default;
+}
+
+.pill.is-status {
+  background: var(--status);
+  border-color: var(--status);
+  color: #fff;
+}
+
+.pill.is-status svg {
+  color: var(--status-icon);
+}
+
+.pill.is-error {
+  background: var(--danger-tint);
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+.url-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--control);
+  gap: 8px;
+}
+
+.field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--control);
+  padding: 0 16px;
+  border: 1px solid var(--field-border);
+  border-radius: var(--r-control);
+  background: var(--field);
+  transition:
+    border-color 160ms var(--ease-out),
+    box-shadow 160ms var(--ease-out);
+}
+
+.field:focus-within {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 3px rgba(42, 35, 29, 0.1);
+}
+
+.field input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-size: 17px;
+  line-height: 24px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  caret-color: var(--accent);
+}
+
+.field input::placeholder {
+  color: var(--ink-3);
+}
+
+.field .count {
+  flex: none;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.field.is-invalid,
+.field.is-over {
+  border-color: var(--danger);
+}
+
+.field.is-invalid:focus-within,
+.field.is-over:focus-within {
+  box-shadow: 0 0 0 3px rgba(180, 35, 24, 0.14);
+}
+
+.field.is-invalid .count,
+.field.is-over .count {
+  color: var(--danger);
+}
+
+.btn-accent {
+  display: grid;
+  place-items: center;
+  width: var(--control);
+  height: var(--control);
+  border: 0;
+  border-radius: var(--r-control);
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 1px 2px rgba(42, 35, 29, 0.12);
+  transition: background-color 160ms var(--ease-out);
+}
+
+.btn-accent:hover,
+.btn-accent[aria-expanded='true'] {
+  background: var(--accent-hover);
+}
+
+.season-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--control);
+  gap: 8px;
+}
+
+.seasons {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: inherit;
+}
+
+.tab,
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  height: var(--control);
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r-control);
+  background: var(--tab);
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--ink-2);
+  transition:
+    background-color 160ms var(--ease-out),
+    color 160ms var(--ease-out);
+}
+
+.tab svg,
+.icon-btn svg {
+  flex: none;
+}
+
+.tab:hover:not([aria-checked='true']),
+.icon-btn:hover:not([aria-pressed='true']) {
+  background: var(--tab-hover);
+  color: var(--ink);
+}
+
+.tab[aria-checked='true'] {
+  background: var(--tab-active);
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.icon-btn {
+  width: var(--control);
+  padding: 0;
+}
+
+.icon-btn[aria-pressed='true'] {
+  background: var(--tab-active);
+  color: var(--ink);
+}
+
+.dots {
+  display: flex;
+  justify-content: center;
+  gap: var(--dot-gap);
+  padding-top: 8px;
+}
+
+.dot {
+  position: relative;
+  flex: none;
+  width: var(--dot);
+  height: var(--dot);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(42, 35, 29, 0.1);
+  transition:
+    box-shadow 160ms var(--ease-out),
+    transform 160ms var(--ease-out);
+}
+
+/* 44 px hit area. */
+.dot::before {
+  content: '';
+  position: absolute;
+  inset: -7px;
+}
+
+.dot:hover:not([aria-checked='true']) {
+  transform: scale(1.08);
+}
+
+.dot[aria-checked='true'] {
+  box-shadow:
+    inset 0 0 0 1px rgba(42, 35, 29, 0.1),
+    0 0 0 3px var(--bg),
+    0 0 0 5px var(--ink);
+}
+
+/* Clear of the 5 px selection ring. */
+.dot:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 7px;
+}
+
+/* ---------- save and share menu ---------- */
+.menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 10px);
+  z-index: 3;
+  width: 232px;
+  padding: 6px;
+  background: var(--popover);
+  border: 1px solid var(--popover-border);
+  border-radius: 14px;
+  box-shadow:
+    0 2px 6px rgba(42, 35, 29, 0.06),
+    0 14px 32px rgba(42, 35, 29, 0.14);
+}
+
+.menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--ink);
+  text-align: left;
+}
+
+.menu button svg {
+  flex: none;
+  color: var(--ink-2);
+}
+
+.menu button:hover:not(:disabled),
+.menu button:focus-visible {
+  background: var(--menu-hover);
+}
+
+.menu button:focus-visible {
+  outline-offset: -2px;
+}
+
+.menu button:disabled {
+  color: var(--ink-3);
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.menu hr {
+  height: 1px;
+  margin: 6px 8px;
+  border: 0;
+  background: var(--popover-border);
+}
+
+.noscript {
+  margin: 16px;
+  font-size: 15px;
+}
+
+/* ---------- phones ---------- */
+@media (max-width: 599px) {
+  :root {
+    --control: 48px;
+    --dot: 32px;
+    --dot-gap: 12px;
+  }
+
+  .app {
+    min-height: 100svh;
+    height: auto;
+  }
+
+  .brand {
+    top: 14px;
+    left: 16px;
+  }
+
+  .stage {
+    margin-top: 44px;
+    min-height: 360px;
+    border-radius: 0;
+  }
+
+  .dock {
+    padding: 8px 0 24px;
+  }
+
+  .season-row,
+  .seasons {
+    gap: 6px;
+  }
+
+  .tab {
+    gap: 6px;
+    padding: 0 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+    animation-delay: 0ms !important;
+  }
 }

@@ -1,28 +1,29 @@
 /**
  * Seasons and the ids of their leaf (or blossom) colors, as used in share links.
- * Ids and order come from Apollo-Jun's palette.json v2 (`seasons.<s>.leaf.options[].id`,
- * the first option is the default). Only ids live here; the color values arrive with
- * the screen work (2b), which should read this list from palette.json too.
+ * Ids, order and defaults come from the design palette (`seasons.<s>.leaf`).
  */
+import { PALETTE, type Season } from './palette';
 
-export const SEASONS = ['spring', 'summer', 'autumn'] as const;
-export type Season = (typeof SEASONS)[number];
+export type { Season } from './palette';
+
+export const SEASONS: readonly Season[] = ['spring', 'summer', 'autumn'];
 
 /** The first screen shows spring with cherry blossoms. */
 export const DEFAULT_SEASON: Season = 'spring';
 
-export const COLOR_IDS: Readonly<Record<Season, readonly [string, ...string[]]>> = {
-  spring: ['cherry', 'lilac', 'camellia', 'forsythia', 'hydrangea'],
-  summer: ['green', 'deep', 'lime', 'teal', 'olive'],
-  autumn: ['orange', 'red', 'yellow', 'brown', 'crimson'],
+export const COLOR_IDS: Readonly<Record<Season, readonly string[]>> = {
+  spring: PALETTE.seasons.spring.leaf.options.map((o) => o.id),
+  summer: PALETTE.seasons.summer.leaf.options.map((o) => o.id),
+  autumn: PALETTE.seasons.autumn.leaf.options.map((o) => o.id),
 };
 
 export function isSeason(value: string): value is Season {
   return (SEASONS as readonly string[]).includes(value);
 }
 
+/** The color a season starts with: the design's default, which is its first dot. */
 export function defaultColor(season: Season): string {
-  return COLOR_IDS[season][0];
+  return PALETTE.seasons[season].leaf.default;
 }
 
 export function isColorOf(season: Season, id: string): boolean {

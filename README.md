@@ -26,21 +26,32 @@ npm run e2e        # Playwright: 빌드 후 실제 WebGL 캔버스를 캡처해 
 
 - e2e는 Chromium의 SwiftShader(소프트웨어 WebGL)로 돌립니다. 처음 한 번 `npx playwright install chromium`이 필요합니다.
   이미 받아 둔 Chromium이 있으면 `PW_CHROMIUM_PATH=/path/to/chrome npm run e2e`로 그것을 씁니다.
-- 리뷰용 스크린샷: `SHOTS_DIR=/tmp/shots npx playwright test shots` (내보낸 QR·장면 이미지도 같이 저장)
+- 리뷰용 스크린샷: `SHOTS_DIR=/tmp/shots npx playwright test shots` (계절별 나무, 메뉴, 오류 상태, 내보낸 QR·장면 이미지)
 - 공유 링크 형식: `#u=<encodeURIComponent(링크)>&s=<spring|summer|autumn>&c=<색 id>`.
-  모르는 키는 무시하고, 잘못된 계절·색은 기본값(봄, 그 계절의 첫 색)으로 읽습니다. `#u=`만 있는 예전 링크도 열립니다.
+  모르는 키는 무시하고, 잘못된 계절·색은 기본값(봄, 그 계절의 기본 색)으로 읽습니다. `#u=`만 있는 예전 링크도 열립니다.
+- 화면 문구를 바꾸면 글꼴 서브셋을 다시 만듭니다(아래 "글꼴"). 빠진 글자가 있으면 `src/theme/font.test.ts`가 실패합니다.
 
 ### 구조
 
-- `src/link.ts`: 입력을 QR에 담을 링크로 정규화합니다(http/https만, 용량 검사).
-- `src/qr.ts`: 링크를 QR 모듈 행렬로 만듭니다(오류 정정 H부터 L까지 내려가며 맞춤).
+- `src/link.ts`: 입력을 QR에 담을 링크로 정규화합니다(http/https만, 200자까지).
+- `src/qr.ts`: 링크를 QR 모듈 행렬로 만듭니다(오류 정정 M 고정, 버전 10까지).
+- `src/cells.ts`: 칸을 밝은 칸·풀 칸·잎 칸과 색 단계로 나눕니다(디자인 시안의 classifyModules와 같은 규칙).
 - `src/tree/`: 링크 해시를 시드로 복셀 나무를 만듭니다. 같은 링크는 항상 같은 나무입니다.
-- `src/scene/`: Three.js 장면. 복셀 땅, 나무, 나무와 평면 QR 사이의 전환, WebGL이 없을 때의 2D 대체 화면.
-- `src/theme/palette.ts`: 장면 색은 모두 여기서 읽습니다. `src/theme/seasons.ts`: 계절과 색 id.
+- `src/scene/`: Three.js 장면. QR 판과 풀, 떨어진 잎, 가을 비, 나무, 카메라 맞춤, 나무와 평면 QR 사이의 전환(`timeline.ts`), 2D 평면 QR.
+- `src/ui/`: 화면 컴포넌트. 무대, 안내 알약, 입력칸(확정 규칙), 저장·공유 메뉴, 계절 탭과 색 점.
+- `src/theme/palette.json`: 디자인 팔레트(Apollo-Jun, version 3)를 그대로 복사한 것입니다. 색과 치수는 모두 여기서 읽습니다.
 - `src/share.ts`: 공유 해시 읽기·쓰기, 주소창 갱신(`history.replaceState`).
-- `src/export/`: QR PNG(2D, 정방향), 장면 PNG(2048px), 파일 이름, 링크 복사.
+- `src/export/`: QR PNG(2D, 정방향, 칸별 색), 장면 PNG(2048px), 파일 이름, 링크 복사.
 - `src/audio/`: Web Audio로 합성하는 배경음과 전환 효과음. 음원 파일은 없습니다.
-- `src/check-tools.ts`: 위 기능을 눌러 보는 임시 버튼. 화면 디자인이 들어오면 바뀝니다.
+
+### 글꼴
+
+화면 글꼴은 Pretendard Variable(OFL)의 서브셋을 `QR Tree Sans`로 이름을 바꿔 넣었습니다(`src/assets/fonts/`, 고지와 라이선스는 `OFL.txt`).
+원본 이름은 예약되어 있어서 수정본(서브셋)에는 쓸 수 없습니다.
+
+```sh
+uv run --no-project --with fonttools --with brotli python -I scripts/subset-font.py <PretendardVariable.woff2 경로>
+```
 
 ## 라이선스
 

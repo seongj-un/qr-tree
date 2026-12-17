@@ -1,75 +1,81 @@
 import jsQR from 'jsqr';
 import { describe, expect, it } from 'vitest';
+import { classifyModules, flatColorAt } from '../cells';
 import { encodeQr, type QrMatrix } from '../qr';
 import { scanCase } from '../testing/scan-cases';
-import { getPalette, hexToRgb, type Hex } from '../theme/palette';
+import { flatColors, hexToRgb, PALETTE, type Hex } from '../theme/palette';
 import { copyText } from './clipboard';
 import { exportFileName } from './file-name';
-import { exportModulePx, qrImagePixels, type QrImageColors } from './qr-image';
+import { cellImageColors, exportModulePx, qrImagePixels, type QrImageColors } from './qr-image';
 
-const { ground } = getPalette();
-const colors: QrImageColors = { light: ground.light, quiet: ground.quiet, dark: ground.dark };
+const flat = flatColors('spring', 'cherry');
 
-function qrOf(url: string): QrMatrix {
+function codeOf(url: string): { qr: QrMatrix; colors: QrImageColors; colorAt: (i: number) => Hex } {
   const result = encodeQr(url);
   if (!result.ok) throw new Error(`did not encode: ${url}`);
-  return result.qr;
+  const cells = classifyModules(result.qr, url, PALETTE.voxel.grassBand);
+  return {
+    qr: result.qr,
+    colors: cellImageColors(cells, flat, PALETTE.scene.flatLight),
+    colorAt: (i) => flatColorAt(cells, i, flat),
+  };
 }
 
 const pixelAt = (data: Uint8ClampedArray, width: number, x: number, y: number) =>
   Array.from(data.slice((y * width + x) * 4, (y * width + x) * 4 + 4));
 
 describe('QR image', () => {
-  it.each(['short', 'long-200'])('decodes back to the link (%s)', (name) => {
+  it.each(['short', 'long-200', 'limit'])('decodes back to the link (%s)', (name) => {
     const link = scanCase(name).expected;
-    const image = qrImagePixels(qrOf(link), colors);
+    const { qr, colors } = codeOf(link);
+    const image = qrImagePixels(qr, colors);
     const result = jsQR(image.data, image.width, image.height, { inversionAttempts: 'dontInvert' });
     expect(result?.data).toBe(link);
   });
 
-  it('decodes with a different color per dark module', () => {
-    const link = scanCase('query').expected;
-    const shades: Hex[] = ['#1f2a24', '#2b3b2a', '#3a2a1f'];
-    const image = qrImagePixels(qrOf(link), {
-      ...colors,
-      dark: (row, col) => shades[(row * 7 + col) % shades.length] ?? '#000000',
-    });
-    expect(jsQR(image.data, image.width, image.height)?.data).toBe(link);
-  });
-
   it('sizes modules as round(1024 / (N + 8)), at least 8 px', () => {
-    expect(exportModulePx(25)).toBe(31); // version 2: 33 cells
-    expect(exportModulePx(77)).toBe(12); // version 15: 85 cells
-    expect(exportModulePx(177)).toBe(8); // version 40: 1024 / 185 = 5.5, raised to 8
-    const qr = qrOf(scanCase('short').expected);
+    expect(exportModulePx(21)).toBe(35); // version 1: 29 cells
+    expect(exportModulePx(29)).toBe(28); // version 3, the default link: 37 cells
+    expect(exportModulePx(57)).toBe(16); // version 10, the largest: 65 cells
+    expect(exportModulePx(177)).toBe(8); // never below 8
+    const { qr, colors } = codeOf(scanCase('short').expected);
     const image = qrImagePixels(qr, colors);
-    expect(image.modulePx).toBe(31);
-    expect(image.width).toBe((qr.size + 8) * 31);
+    expect(qr.size).toBe(21);
+    expect(image.modulePx).toBe(35);
+    expect(image.width).toBe((qr.size + 8) * 35);
     expect(image.height).toBe(image.width);
   });
 
-  it('is upright and opaque, with a 4-module quiet zone in the quiet color', () => {
-    const qr = qrOf(scanCase('short').expected);
+  it('is upright and opaque, with a 4-module quiet zone in the light module color', () => {
+    const { qr, colors, colorAt } = codeOf(scanCase('short').expected);
     const image = qrImagePixels(qr, colors);
     const m = image.modulePx;
-    const quiet = [...hexToRgb(colors.quiet), 255];
-    const dark = [...hexToRgb(ground.dark), 255];
+    const quiet = [...hexToRgb(PALETTE.scene.flatLight), 255];
     // Corners of the quiet zone.
     expect(pixelAt(image.data, image.width, 0, 0)).toEqual(quiet);
     expect(pixelAt(image.data, image.width, 4 * m - 1, 4 * m - 1)).toEqual(quiet);
     const at = (row: number, col: number) =>
       pixelAt(image.data, image.width, (col + 4) * m + 1, (row + 4) * m + 1);
-    expect(at(0, 0)).toEqual(dark);
+    // Every module in its own flat color: grass tones on the finders, leaf tones inside.
+    for (let row = 0; row < qr.size; row++) {
+      for (let col = 0; col < qr.size; col++) {
+        expect(at(row, col)).toEqual([...hexToRgb(colorAt(row * qr.size + col)), 255]);
+      }
+    }
     // Upright and not mirrored: the reader finds the finder patterns top-left,
     // top-right and bottom-left of the image.
     const found = jsQR(image.data, image.width, image.height);
     if (!found) throw new Error('did not decode');
     const { topLeftFinderPattern: tl, topRightFinderPattern: tr } = found.location;
     const bl = found.location.bottomLeftFinderPattern;
-    expect(tr.x - tl.x).toBeGreaterThan(image.width / 2);
+    // Finder centers sit 3.5 modules in from their corners: size - 7 modules apart.
+    const apart = (qr.size - 7) * m;
+    expect(Math.abs(tr.x - tl.x - apart)).toBeLessThan(m);
     expect(Math.abs(tr.y - tl.y)).toBeLessThan(m);
-    expect(bl.y - tl.y).toBeGreaterThan(image.height / 2);
+    expect(Math.abs(bl.y - tl.y - apart)).toBeLessThan(m);
     expect(Math.abs(bl.x - tl.x)).toBeLessThan(m);
+    expect(tl.x).toBeLessThan(image.width / 2);
+    expect(tl.y).toBeLessThan(image.height / 2);
     for (let i = 3; i < image.data.length; i += 4) {
       if (image.data[i] !== 255) throw new Error(`transparent pixel at ${i}`);
     }

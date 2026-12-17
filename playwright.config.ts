@@ -41,7 +41,8 @@ export default defineConfig({
       name: 'mobile-360',
       testIgnore: /fallback\.spec\.ts/,
       use: {
-        viewport: { width: 360, height: 740 },
+        // The design measures the phone layout at 360 x 800 (stage 360 x 522).
+        viewport: { width: 360, height: 800 },
         deviceScaleFactor: 2,
         isMobile: true,
         hasTouch: true,

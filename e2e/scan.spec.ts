@@ -1,25 +1,26 @@
 import { expect, test, type Page } from '@playwright/test';
+import { MOTION } from '../src/scene/timeline';
 import { SCAN_CASES, scanCase } from '../src/testing/scan-cases';
-import { TRANSITION } from '../src/scene/transition';
+import type { Season } from '../src/theme/palette';
 import {
-  canvas,
   capture,
   decode,
   expectOnlyPalette,
   offPalette,
   openLink,
-  scene,
-  toggle,
+  pill,
+  stage,
+  turn,
   waitIdle,
   watchProblems,
 } from './helpers';
 
-test.describe('flat QR mode decodes from the real WebGL canvas, in exact palette colors', () => {
+test.describe('the flat QR decodes from the real WebGL canvas, in exact palette colors', () => {
   for (const c of SCAN_CASES) {
     test(`decodes ${c.name}`, async ({ page }, testInfo) => {
       const problems = watchProblems(page);
       await openLink(page, c.input);
-      await toggle(page).click();
+      await turn(page);
       await waitIdle(page, 'qr');
 
       const png = await capture(page);
@@ -36,29 +37,68 @@ test.describe('flat QR mode decodes from the real WebGL canvas, in exact palette
   }
 });
 
-test('still decodes after tree -> QR -> tree -> QR, by button and by tapping the canvas', async ({
+/**
+ * One color per season, then the three with the lowest contrast against the page
+ * background (design handoff, QA priority), on the densest code the app makes
+ * (200 characters, version 10).
+ */
+const COMBOS: readonly [Season, string][] = [
+  ['spring', 'cherry'],
+  ['summer', 'green'],
+  ['autumn', 'orange'],
+  ['spring', 'camellia'],
+  ['autumn', 'red'],
+  ['autumn', 'crimson'],
+];
+
+test.describe('every season and the low-contrast colors decode, version 10', () => {
+  for (const [season, color] of COMBOS) {
+    test(`decodes ${season} ${color}`, async ({ page }) => {
+      const problems = watchProblems(page);
+      const link = scanCase('limit');
+      await openLink(page, link.input, `&s=${season}&c=${color}`);
+      await expect(page.locator(`#seasons [data-id="${season}"]`)).toHaveAttribute(
+        'aria-checked',
+        'true',
+      );
+      await expect(page.locator(`#dots [data-id="${color}"]`)).toHaveAttribute(
+        'aria-checked',
+        'true',
+      );
+      await turn(page);
+      await waitIdle(page, 'qr');
+      const png = await capture(page);
+      expect(decode(png)).toBe(link.expected);
+      expectOnlyPalette(png, season, color);
+      expect(problems).toEqual([]);
+    });
+  }
+});
+
+test('turns tree -> QR -> tree -> QR by the stage, the hint and the keyboard', async ({
   page,
 }, testInfo) => {
   const problems = watchProblems(page);
   const link = scanCase('query');
   await openLink(page, link.input);
+  await expect(stage(page)).toHaveAttribute('role', 'button');
+  await expect(stage(page)).toHaveAttribute('aria-label', 'QR 코드로 보기');
+  await expect(pill(page)).toHaveText('나무를 누르면 QR 코드가 보여요');
 
   // The tree and the lighting are on screen in tree mode: the same check must see them.
   const tree = offPalette(await capture(page));
   expect(tree.off / tree.pixels).toBeGreaterThan(0.02);
 
-  await toggle(page).click();
+  await turn(page, Boolean(testInfo.project.use.hasTouch));
   await waitIdle(page, 'qr');
-  await expect(toggle(page)).toHaveText('나무로 보기');
-  await expect(page.locator('#scene-status')).toHaveText('지금 화면: QR 코드');
+  await expect(stage(page)).toHaveAttribute('aria-label', '나무로 보기');
+  await expect(pill(page)).toHaveText('누르면 나무로 돌아가요');
 
-  if (testInfo.project.use.hasTouch) await canvas(page).tap();
-  else await canvas(page).click();
+  await page.locator('#pill').click();
   await waitIdle(page, 'tree');
-  await expect(toggle(page)).toHaveText('QR 코드로 보기');
-  await expect(page.locator('#scene-status')).toHaveText('지금 화면: 나무');
 
-  await toggle(page).click();
+  await stage(page).focus();
+  await page.keyboard.press('Enter');
   await waitIdle(page, 'qr');
   const png = await capture(page);
   expect(decode(png)).toBe(link.expected);
@@ -71,17 +111,35 @@ test('a second press mid-transition turns back to the tree, then QR still decode
 }) => {
   const link = scanCase('short');
   await openLink(page, link.input);
-  await toggle(page).click();
-  await page.waitForTimeout(TRANSITION.durationMs * 0.3);
-  await expect(scene(page)).toHaveAttribute('data-state', 'busy');
-  await toggle(page).click();
+  await turn(page);
+  await page.waitForTimeout(MOTION.foldMs * 0.3);
+  await expect(stage(page)).toHaveAttribute('data-state', 'busy');
+  await turn(page);
   await waitIdle(page, 'tree');
 
-  await toggle(page).click();
+  await turn(page);
   await waitIdle(page, 'qr');
   const png = await capture(page);
   expect(decode(png)).toBe(link.expected);
   expectOnlyPalette(png);
+});
+
+test('a color picked in the QR view recolors the code, and the hash follows', async ({ page }) => {
+  const link = scanCase('query');
+  await openLink(page, link.input);
+  await turn(page);
+  await waitIdle(page, 'qr');
+  await page.locator('#seasons [data-id="autumn"]').click();
+  await page.locator('#dots [data-id="red"]').click();
+  await expect(stage(page)).toHaveAttribute('data-state', 'idle');
+  await expect
+    .poll(() => page.evaluate(() => location.hash))
+    .toBe(`#u=${encodeURIComponent(link.expected)}&s=autumn&c=red`);
+  await expect(async () => {
+    const png = await capture(page);
+    expectOnlyPalette(png, 'autumn', 'red');
+    expect(decode(png)).toBe(link.expected);
+  }).toPass();
 });
 
 test('a pixel ratio change alone redraws the flat QR at the new resolution', async ({
@@ -90,10 +148,12 @@ test('a pixel ratio change alone redraws the flat QR at the new resolution', asy
   test.skip(testInfo.project.name !== 'desktop-1440', 'one viewport is enough');
   const link = scanCase('query');
   await openLink(page, link.input);
-  await toggle(page).click();
+  await turn(page);
   await waitIdle(page, 'qr');
   const ratio = () =>
-    canvas(page).evaluate((c: HTMLCanvasElement) => c.width / Math.round(c.clientWidth));
+    page
+      .locator('#scene-canvas')
+      .evaluate((c: HTMLCanvasElement) => c.width / Math.round(c.clientWidth));
   expect(await ratio()).toBe(1);
 
   // Same CSS size, new scale: what moving the window to a 2x monitor does.
@@ -107,12 +167,14 @@ test('a pixel ratio change alone redraws the flat QR at the new resolution', asy
     mobile: false,
   });
   await expect.poll(ratio, { timeout: 30_000 }).toBe(2);
-  await expect(scene(page)).toHaveAttribute('data-state', 'idle');
-  expect(decode(await capture(page))).toBe(link.expected);
+  await expect(stage(page)).toHaveAttribute('data-state', 'idle');
+  const png = await capture(page);
+  expect(decode(png)).toBe(link.expected);
+  expectOnlyPalette(png);
 });
 
 /**
- * Press the mode button and count the animation frames drawn until the scene is idle.
+ * Press the stage and count the animation frames drawn until the scene is idle.
  * Counting frames, not milliseconds, keeps the check independent of how busy the
  * machine is (a single software-rendered frame can take most of a second).
  */
@@ -120,9 +182,8 @@ async function framesForOneSwitch(page: Page): Promise<number> {
   return page.evaluate(
     () =>
       new Promise<number>((resolve) => {
-        const box = document.getElementById('scene');
-        const button = document.getElementById('mode-toggle');
-        if (!box || !button) throw new Error('missing scene');
+        const box = document.getElementById('stage');
+        if (!box) throw new Error('missing stage');
         const original = window.requestAnimationFrame.bind(window);
         let frames = 0;
         window.requestAnimationFrame = (callback) =>
@@ -137,59 +198,30 @@ async function framesForOneSwitch(page: Page): Promise<number> {
           resolve(frames);
         });
         observer.observe(box, { attributes: true });
-        button.click();
+        box.click();
       }),
   );
 }
 
-test('reduced motion switches in one frame, without the animation', async ({ page }) => {
+test('reduced motion switches in one frame, without blur or zoom', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const link = scanCase('short');
   await openLink(page, link.input);
   expect(await framesForOneSwitch(page)).toBe(1);
   await waitIdle(page, 'qr');
+  expect(
+    await page.locator('#stage-view').evaluate((view) => {
+      const style = getComputedStyle(view);
+      return [style.filter, style.transform];
+    }),
+  ).toEqual(['none', 'none']);
   const png = await capture(page);
   expect(decode(png)).toBe(link.expected);
   expectOnlyPalette(png);
 
   // The same count sees the animation once motion is allowed again. Frame time is capped
-  // at 250 ms, so the run takes at least durationMs / 250 frames however slow they are.
+  // at 250 ms, so the run takes at least unfoldMs / 250 frames however slow they are.
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  expect(await framesForOneSwitch(page)).toBeGreaterThanOrEqual(TRANSITION.durationMs / 250);
+  expect(await framesForOneSwitch(page)).toBeGreaterThanOrEqual(MOTION.unfoldMs / 250);
   await waitIdle(page, 'tree');
-});
-
-test('a typed link replaces the code and the share hash; a bad one shows an error', async ({
-  page,
-}) => {
-  const problems = watchProblems(page);
-  await openLink(page, scanCase('short').input);
-
-  const input = page.locator('#link-input');
-  await input.fill('  example.com/typed?x=1 ');
-  await input.press('Enter');
-  await expect(input).toHaveValue('https://example.com/typed?x=1');
-  await waitIdle(page, 'tree');
-  // The season and color keys come along with their defaults.
-  expect(await page.evaluate(() => location.hash)).toBe(
-    `#u=${encodeURIComponent('https://example.com/typed?x=1')}&s=spring&c=cherry`,
-  );
-
-  await input.fill('javascript:alert(1)');
-  await page.getByRole('button', { name: '만들기' }).click();
-  await expect(page.locator('#link-error')).toHaveText('웹 주소(http, https)만 넣을 수 있어요.');
-  await expect(input).toHaveAttribute('aria-invalid', 'true');
-
-  await toggle(page).click();
-  await waitIdle(page, 'qr');
-  const png = await capture(page);
-  expect(decode(png)).toBe('https://example.com/typed?x=1');
-  expectOnlyPalette(png);
-  expect(problems).toEqual([]);
-});
-
-test('an invalid share hash falls back to the default link', async ({ page }) => {
-  await page.goto(`./#u=${encodeURIComponent('javascript:alert(1)')}`);
-  await waitIdle(page, 'tree');
-  await expect(page.locator('#link-input')).toHaveValue('https://github.com/seongj-un/qr-tree');
 });

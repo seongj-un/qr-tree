@@ -10,31 +10,36 @@ import {
   decode,
   expectOnlyPalette,
   openLink,
-  toggle,
+  pill,
+  turn,
   waitIdle,
   watchProblems,
 } from './helpers';
-
-const status = (page: Page) => page.locator('#tool-status');
 
 async function readPng(download: Download): Promise<PNG> {
   return PNG.sync.read(await readFile(await download.path()));
 }
 
-async function download(page: Page, button: string): Promise<Download> {
-  const [file] = await Promise.all([page.waitForEvent('download'), page.locator(button).click()]);
+/** Open the save and share menu and pick an item. */
+async function menu(page: Page, action: 'save-qr' | 'save-scene' | 'copy-link'): Promise<void> {
+  await page.locator('#share').click();
+  await page.locator(`#share-menu [data-action="${action}"]`).click();
+}
+
+async function download(page: Page, action: 'save-qr' | 'save-scene'): Promise<Download> {
+  const [file] = await Promise.all([page.waitForEvent('download'), menu(page, action)]);
   return file;
 }
 
-for (const name of ['short', 'long-200']) {
+for (const name of ['short', 'limit']) {
   test(`the QR image download decodes to the link and follows the name rule (${name})`, async ({
     page,
   }) => {
     const problems = watchProblems(page);
     const link = scanCase(name);
-    // The season and color in the hash name the file.
+    // The season and color in the hash name the file and color the modules.
     await openLink(page, link.input, '&s=autumn&c=crimson');
-    const file = await download(page, '#save-qr');
+    const file = await download(page, 'save-qr');
     const host = new URL(link.expected).hostname;
     expect(file.suggestedFilename()).toBe(`qr-tree-${host}-autumn-crimson.png`);
     const png = await readPng(file);
@@ -46,7 +51,10 @@ for (const name of ['short', 'long-200']) {
       (encoded.qr.size + 8) * modulePx,
     ]);
     expect(decode(png)).toBe(link.expected);
-    await expect(status(page)).toHaveText('QR 이미지를 내려받았어요.');
+    // Light modules for the quiet zone, the combination's dark tones for the code.
+    expectOnlyPalette(png, 'autumn', 'crimson');
+    await expect(pill(page)).toHaveText('QR 이미지를 저장했어요');
+    await expect(page.locator('#share')).toBeFocused();
     expect(problems).toEqual([]);
   });
 }
@@ -57,16 +65,14 @@ test('the scene image is a 2048 px opaque render, and the screen is unchanged af
   const problems = watchProblems(page);
   const link = scanCase('query');
   await openLink(page, link.input);
-  await toggle(page).click();
+  await turn(page);
   await waitIdle(page, 'qr');
-  // Put a one-line message in the status line first, so the scene save only swaps one
-  // line for another and the layout around the canvas cannot move with the fonts.
-  await download(page, '#save-qr');
-  await expect(status(page)).toHaveText('QR 이미지를 내려받았어요.');
+  await download(page, 'save-qr');
+  await expect(pill(page)).toHaveText('QR 이미지를 저장했어요');
   const boxBefore = await canvas(page).boundingBox();
   const before = await capture(page);
 
-  const file = await download(page, '#save-scene');
+  const file = await download(page, 'save-scene');
   expect(file.suggestedFilename()).toBe(
     `qr-tree-${new URL(link.expected).hostname}-spring-cherry-scene.png`,
   );
@@ -79,7 +85,7 @@ test('the scene image is a 2048 px opaque render, and the screen is unchanged af
   }
   // A tree and its shading, not a blank or a flat code.
   expect(colors.size).toBeGreaterThan(50);
-  await expect(status(page)).toHaveText('장면 이미지를 내려받았어요.');
+  await expect(pill(page)).toHaveText('장면 이미지를 저장했어요');
 
   // The flat QR on screen came back exactly: same place, same pixels, palette only, decodes.
   await waitIdle(page, 'qr');
@@ -87,11 +93,14 @@ test('the scene image is a 2048 px opaque render, and the screen is unchanged af
   const after = await capture(page);
   if (!after.data.equals(before.data)) {
     // Keep both frames in the report so a CI-only difference can be looked at.
-    for (const [name, png] of [
+    for (const [name, frame] of [
       ['before', before],
       ['after', after],
     ] as const) {
-      await testInfo.attach(`${name}.png`, { body: PNG.sync.write(png), contentType: 'image/png' });
+      await testInfo.attach(`${name}.png`, {
+        body: PNG.sync.write(frame),
+        contentType: 'image/png',
+      });
     }
   }
   expect(after.data.equals(before.data), 'the flat QR changed after the export').toBe(true);
@@ -100,13 +109,19 @@ test('the scene image is a 2048 px opaque render, and the screen is unchanged af
   expect(problems).toEqual([]);
 });
 
-test('copy puts the share address on the clipboard', async ({ page, context }) => {
+test('copy puts the share address on the clipboard, for the tree on screen', async ({
+  page,
+  context,
+}) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const problems = watchProblems(page);
   await openLink(page, 'example.com/copy?a=1');
-  await page.locator('#season-select').selectOption('summer');
-  await page.locator('#copy-link').click();
-  await expect(status(page)).toHaveText('공유 링크를 복사했어요.');
+  await page.locator('#seasons [data-id="summer"]').click();
+  // An invalid link in the field does not change what is shared (the tree on screen).
+  await page.locator('#url').fill('not a link');
+  await page.locator('#url').press('Enter');
+  await menu(page, 'copy-link');
+  await expect(page.locator('#announcer')).toHaveText('링크를 복사했어요');
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   expect(copied).toBe(await page.evaluate(() => location.href));
   expect(new URL(copied).hash).toBe(
@@ -115,22 +130,28 @@ test('copy puts the share address on the clipboard', async ({ page, context }) =
   expect(problems).toEqual([]);
 });
 
-/** Tap every connection to the speakers with an analyser, so the test can read levels. */
+/** Tap every connection to the speakers, left and right apart, so the test can read levels. */
 async function tapAudio(page: Page): Promise<void> {
   await page.addInitScript(() => {
     const connect = AudioNode.prototype.connect as (...args: unknown[]) => unknown;
-    const taps = new WeakMap<BaseAudioContext, AnalyserNode>();
+    const taps = new WeakMap<BaseAudioContext, AudioNode>();
     AudioNode.prototype.connect = function (this: AudioNode, ...args: unknown[]) {
       const result = connect.apply(this, args);
       if (args[0] instanceof AudioDestinationNode) {
         let tap = taps.get(this.context);
         if (!tap) {
-          tap = this.context.createAnalyser();
-          tap.fftSize = 32768;
-          taps.set(this.context, tap);
+          const splitter = this.context.createChannelSplitter(2);
+          const channels = [0, 1].map((output) => {
+            const analyser = this.context.createAnalyser();
+            analyser.fftSize = 32768;
+            connect.call(splitter, analyser, output);
+            return analyser;
+          });
+          tap = splitter;
+          taps.set(this.context, splitter);
           (window as unknown as { audioProbe: unknown }).audioProbe = {
             ctx: this.context,
-            tap,
+            channels,
           };
         }
         connect.call(this, tap);
@@ -146,24 +167,27 @@ interface Level {
   peak: number;
 }
 
-/** RMS (dBFS) and peak of what reaches the speakers, over about 2 s. */
+/** RMS (dBFS, both channels) and the highest channel peak, over about 5 s. */
 async function measure(page: Page): Promise<Level> {
   return page.evaluate(async () => {
-    const probe = (window as unknown as { audioProbe?: { ctx: AudioContext; tap: AnalyserNode } })
-      .audioProbe;
+    const probe = (
+      window as unknown as { audioProbe?: { ctx: AudioContext; channels: AnalyserNode[] } }
+    ).audioProbe;
     if (!probe) return { state: 'none', rmsDb: -Infinity, peak: 0 };
-    const data = new Float32Array(probe.tap.fftSize);
+    const data = new Float32Array(32768);
     let sum = 0;
     let count = 0;
     let peak = 0;
-    for (let read = 0; read < 3; read++) {
-      probe.tap.getFloatTimeDomainData(data);
-      for (const v of data) {
-        sum += v * v;
-        peak = Math.max(peak, Math.abs(v));
+    for (let read = 0; read < 7; read++) {
+      for (const channel of probe.channels) {
+        channel.getFloatTimeDomainData(data);
+        for (const v of data) {
+          sum += v * v;
+          peak = Math.max(peak, Math.abs(v));
+        }
+        count += data.length;
       }
-      count += data.length;
-      await new Promise((resolve) => setTimeout(resolve, 700));
+      await new Promise((resolve) => setTimeout(resolve, 740));
     }
     return { state: probe.ctx.state, rmsDb: 10 * Math.log10(sum / count), peak };
   });
@@ -181,24 +205,24 @@ async function setVisibility(page: Page, state: 'hidden' | 'visible'): Promise<v
   }, state);
 }
 
-test('the ambience plays each season at a low level, and stops when hidden or off', async ({
+test('the ambience plays each season near the design level, and stops when hidden or off', async ({
   page,
 }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop-1440', 'one browser run is enough for audio');
   await tapAudio(page);
   const problems = watchProblems(page);
   await openLink(page, 'example.com/sound');
-  const sound = page.locator('#sound-toggle');
+  const sound = page.locator('#sound');
 
   // Off by default: no context at all.
   await page.waitForTimeout(500);
   expect(await audioState(page)).toBeUndefined();
 
   await sound.click();
-  await expect(sound).toHaveText('배경음 끄기');
+  await expect(sound).toHaveAttribute('aria-pressed', 'true');
   const levels: Record<string, Level> = {};
   for (const season of ['spring', 'summer', 'autumn'] as const) {
-    if (season !== 'spring') await page.locator('#season-select').selectOption(season);
+    if (season !== 'spring') await page.locator(`#seasons [data-id="${season}"]`).click();
     // Past the 1.5 s fade in or the 2 s crossfade.
     await page.waitForTimeout(2500);
     levels[season] = await measure(page);
@@ -206,9 +230,9 @@ test('the ambience plays each season at a low level, and stops when hidden or of
   console.log(`ambience levels: ${JSON.stringify(levels)}`);
   for (const level of Object.values(levels)) {
     expect(level.state).toBe('running');
-    // Audible, and nowhere near loud: the master gain caps at 0.25.
-    expect(level.rmsDb).toBeGreaterThan(-80);
-    expect(level.peak).toBeGreaterThan(0);
+    // About -30 dBFS (spring and summer stop near -34 to keep the peak); 5 s windows vary.
+    expect(level.rmsDb).toBeGreaterThan(-42);
+    expect(level.rmsDb).toBeLessThan(-26);
     expect(level.peak).toBeLessThanOrEqual(0.25);
   }
   expect(page.url()).toContain('&s=autumn&c=orange');
@@ -219,7 +243,7 @@ test('the ambience plays each season at a low level, and stops when hidden or of
   await expect.poll(() => audioState(page)).toBe('running');
 
   await sound.click();
-  await expect(sound).toHaveText('배경음 켜기');
+  await expect(sound).toHaveAttribute('aria-pressed', 'false');
   await expect.poll(() => audioState(page)).toBe('suspended');
   expect(problems).toEqual([]);
 });

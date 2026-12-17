@@ -1,9 +1,6 @@
-import { hexToRgb, type Hex, type Palette } from '../theme/palette';
+import { hexToRgb, type Hex } from '../theme/palette';
 
-/** Every color the flat QR screen may show: the three ground colors and the background. */
-export function flatQrColors(palette: Palette): Hex[] {
-  return [palette.ground.dark, palette.ground.light, palette.ground.quiet, palette.background];
-}
+/** The allowed colors of one combination come from `flatScreenColors` (theme/palette). */
 
 export interface PaletteReport {
   pixels: number;
