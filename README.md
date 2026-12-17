@@ -26,8 +26,9 @@ npm run e2e        # Playwright: 빌드 후 실제 WebGL 캔버스를 캡처해 
 
 - e2e는 Chromium의 SwiftShader(소프트웨어 WebGL)로 돌립니다. 처음 한 번 `npx playwright install chromium`이 필요합니다.
   이미 받아 둔 Chromium이 있으면 `PW_CHROMIUM_PATH=/path/to/chrome npm run e2e`로 그것을 씁니다.
-- 리뷰용 스크린샷: `SHOTS_DIR=/tmp/shots npx playwright test shots`
-- 공유 링크 형식: `#u=<encodeURIComponent(링크)>`. 모르는 키는 무시합니다.
+- 리뷰용 스크린샷: `SHOTS_DIR=/tmp/shots npx playwright test shots` (내보낸 QR·장면 이미지도 같이 저장)
+- 공유 링크 형식: `#u=<encodeURIComponent(링크)>&s=<spring|summer|autumn>&c=<색 id>`.
+  모르는 키는 무시하고, 잘못된 계절·색은 기본값(봄, 그 계절의 첫 색)으로 읽습니다. `#u=`만 있는 예전 링크도 열립니다.
 
 ### 구조
 
@@ -35,7 +36,11 @@ npm run e2e        # Playwright: 빌드 후 실제 WebGL 캔버스를 캡처해 
 - `src/qr.ts`: 링크를 QR 모듈 행렬로 만듭니다(오류 정정 H부터 L까지 내려가며 맞춤).
 - `src/tree/`: 링크 해시를 시드로 복셀 나무를 만듭니다. 같은 링크는 항상 같은 나무입니다.
 - `src/scene/`: Three.js 장면. 복셀 땅, 나무, 나무와 평면 QR 사이의 전환, WebGL이 없을 때의 2D 대체 화면.
-- `src/theme/palette.ts`: 장면 색은 모두 여기서 읽습니다.
+- `src/theme/palette.ts`: 장면 색은 모두 여기서 읽습니다. `src/theme/seasons.ts`: 계절과 색 id.
+- `src/share.ts`: 공유 해시 읽기·쓰기, 주소창 갱신(`history.replaceState`).
+- `src/export/`: QR PNG(2D, 정방향), 장면 PNG(2048px), 파일 이름, 링크 복사.
+- `src/audio/`: Web Audio로 합성하는 배경음과 전환 효과음. 음원 파일은 없습니다.
+- `src/check-tools.ts`: 위 기능을 눌러 보는 임시 버튼. 화면 디자인이 들어오면 바뀝니다.
 
 ## 라이선스
 
