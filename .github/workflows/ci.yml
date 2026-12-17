@@ -48,6 +48,9 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run e2e
+      # The 32 s ambience levels in Chromium, three times each, to see how much they move.
+      - if: ${{ !cancelled() }}
+        run: npx playwright test e2e/export-audio.spec.ts -g "ambience over 32 s" --repeat-each 3
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
