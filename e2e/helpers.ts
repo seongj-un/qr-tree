@@ -1,8 +1,8 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import jsQR from 'jsqr';
 import { PNG } from 'pngjs';
 import { checkPalette, type PaletteReport } from '../src/testing/palette-check';
-import { flatScreenColors, PALETTE, type Hex, type Season } from '../src/theme/palette';
+import { flatScreenColors, hexToRgb, PALETTE, type Hex, type Season } from '../src/theme/palette';
 
 export const stage = (page: Page) => page.locator('#stage');
 export const canvas = (page: Page) => page.locator('#scene-canvas');
@@ -52,19 +52,93 @@ export async function turn(page: Page, touch = false): Promise<void> {
   else await stage(page).click();
 }
 
+/** A rectangle in capture pixels: [left, top) to [right, bottom). */
+export interface PixelBox {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
 /**
- * The canvas as the screen shows it. On wide screens the logo sits over the stage's
- * top-left corner (design), outside the code and its quiet zone; it is hidden for the
- * capture so the palette check sees only what the scene drew.
+ * The canvas as the screen shows it, logo included. On wide screens the logo sits over
+ * the stage's top-left corner (design); its box is painted in the page background, so
+ * the palette check skips the logo and nothing else. `expectBrandClear` checks that the
+ * box stays off the code and its quiet zone.
  */
 export async function capture(page: Page, which = canvas(page)): Promise<PNG> {
-  const brand = page.locator('#brand');
-  await brand.evaluate((el) => (el.style.visibility = 'hidden'));
-  try {
-    return PNG.sync.read(await which.screenshot());
-  } finally {
-    await brand.evaluate((el) => (el.style.visibility = ''));
+  const png = PNG.sync.read(await which.screenshot());
+  const box = await brandBox(page, which, png);
+  if (box) {
+    const [r, g, b] = hexToRgb(PAGE_BACKGROUND);
+    for (let y = box.top; y < box.bottom; y++) {
+      for (let x = box.left; x < box.right; x++) {
+        const i = (y * png.width + x) * 4;
+        png.data[i] = r;
+        png.data[i + 1] = g;
+        png.data[i + 2] = b;
+      }
+    }
   }
+  return png;
+}
+
+/** The logo's box inside a capture of `which`, in its pixels, or null when outside. */
+export async function brandBox(page: Page, which: Locator, png: PNG): Promise<PixelBox | null> {
+  const [shot, logo] = await Promise.all([
+    which.evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect),
+    page.locator('#brand').evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect),
+  ]);
+  const scale = png.width / shot.width;
+  const box = {
+    left: Math.max(0, Math.floor((logo.left - shot.left) * scale)),
+    top: Math.max(0, Math.floor((logo.top - shot.top) * scale)),
+    right: Math.min(png.width, Math.ceil((logo.right - shot.left) * scale)),
+    bottom: Math.min(png.height, Math.ceil((logo.bottom - shot.top) * scale)),
+  };
+  return box.left < box.right && box.top < box.bottom ? box : null;
+}
+
+/**
+ * The code and its 4-module quiet zone in a QR-view capture: the box of every pixel that
+ * is not the page background (the finder patterns mark three corners), widened by four
+ * modules of `size`.
+ */
+export function codeWithQuietZone(png: PNG, size: number): PixelBox {
+  const [r, g, b] = hexToRgb(PAGE_BACKGROUND);
+  let [left, top, right, bottom] = [png.width, png.height, 0, 0];
+  for (let y = 0; y < png.height; y++) {
+    for (let x = 0; x < png.width; x++) {
+      const i = (y * png.width + x) * 4;
+      if (png.data[i] === r && png.data[i + 1] === g && png.data[i + 2] === b) continue;
+      left = Math.min(left, x);
+      top = Math.min(top, y);
+      right = Math.max(right, x + 1);
+      bottom = Math.max(bottom, y + 1);
+    }
+  }
+  const quiet = (4 * (right - left)) / size;
+  return { left: left - quiet, top: top - quiet, right: right + quiet, bottom: bottom + quiet };
+}
+
+/** Fail when the logo's box reaches into the code or its quiet zone. */
+export async function expectBrandClear(
+  page: Page,
+  png: PNG,
+  size: number,
+  label = '',
+): Promise<void> {
+  const logo = await brandBox(page, canvas(page), png);
+  if (!logo) return;
+  const code = codeWithQuietZone(png, size);
+  const apart =
+    logo.right <= code.left ||
+    logo.left >= code.right ||
+    logo.bottom <= code.top ||
+    logo.top >= code.bottom;
+  expect(apart, `${label} logo ${JSON.stringify(logo)} code+quiet ${JSON.stringify(code)}`).toBe(
+    true,
+  );
 }
 
 /** Decode the QR code in a captured image. Inverted codes do not count. */

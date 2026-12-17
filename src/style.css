@@ -141,6 +141,16 @@ button {
   cursor: pointer;
 }
 
+/* No room beside the code (portrait tablets, phones): the logo goes in a band above the
+   stage, as on phones, so it never reaches the code's quiet zone (ui/brand-place.ts). */
+.app[data-brand='above'] .brand {
+  top: 14px;
+}
+
+.app[data-brand='above'] .stage {
+  margin-top: 44px;
+}
+
 .stage:focus-visible {
   outline-offset: -4px;
 }

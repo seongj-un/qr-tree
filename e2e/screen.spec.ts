@@ -1,9 +1,11 @@
 import { expect, test } from '@playwright/test';
+import { encodeQr } from '../src/qr';
 import { DEFAULT_LINK } from '../src/share';
 import { scanCase } from '../src/testing/scan-cases';
 import {
   capture,
   decode,
+  expectBrandClear,
   expectOnlyPalette,
   flatCanvas,
   linkInput,
@@ -169,6 +171,40 @@ test('switching to another tab does not plant a half-typed link', async ({ page,
   await other.close();
   await input.blur();
   await expect.poll(() => hash(page)).toContain(encodeURIComponent('https://example.com/half'));
+});
+
+test('the logo stays off the code and its quiet zone at every window shape', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop-1440', 'the sizes are set here');
+  const link = scanCase('limit');
+  const encoded = encodeQr(link.expected);
+  if (!encoded.ok) throw new Error('limit link does not fit');
+  await openLink(page, link.input);
+  await turn(page);
+  await waitIdle(page, 'qr');
+  const sizes: [number, number, 'over' | 'above'][] = [
+    [1440, 900, 'over'],
+    [1280, 720, 'over'],
+    [1024, 768, 'over'],
+    [1024, 600, 'over'],
+    [900, 560, 'over'],
+    [700, 480, 'over'],
+    [600, 480, 'over'],
+    [768, 1024, 'above'],
+    [600, 800, 'above'],
+  ];
+  for (const [width, height, place] of sizes) {
+    await page.setViewportSize({ width, height });
+    await expect(page.locator('.app')).toHaveAttribute('data-brand', place);
+    // The scene redraws after the resize; take the capture once it shows the code again.
+    await expect(async () => {
+      const png = await capture(page);
+      expect(decode(png)).toBe(link.expected);
+      expectOnlyPalette(png);
+      await expectBrandClear(page, png, encoded.qr.size, `${width}x${height}`);
+    }).toPass({ timeout: 15_000 });
+  }
 });
 
 test('leaving the field plants a changed link; in the QR view it grows back to a tree', async ({
