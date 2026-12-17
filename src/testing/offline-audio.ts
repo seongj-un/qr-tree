@@ -288,6 +288,36 @@ export class OfflinePanner extends OfflineNode {
   }
 }
 
+/** WaveShaper without oversampling: linear interpolation over the curve (spec). */
+export class OfflineShaper extends OfflineNode {
+  curve: Float32Array | null = null;
+  oversample: OverSampleType = 'none';
+  /** Sees every input block before shaping (tests measure what the curve receives). */
+  probe: ((input: Channels) => void) | null = null;
+
+  protected process(block: number): Channels {
+    const channels = this.mix(block);
+    this.probe?.(channels);
+    const curve = this.curve;
+    if (!curve) return channels;
+    if (this.oversample !== 'none') throw new Error('oversampling is not modelled');
+    const last = curve.length - 1;
+    for (const channel of channels) {
+      for (let i = 0; i < BLOCK; i++) {
+        const v = (last / 2) * ((channel[i] as number) + 1);
+        if (v <= 0) channel[i] = curve[0] as number;
+        else if (v >= last) channel[i] = curve[last] as number;
+        else {
+          const k = Math.floor(v);
+          const f = v - k;
+          channel[i] = (1 - f) * (curve[k] as number) + f * (curve[k + 1] as number);
+        }
+      }
+    }
+    return channels;
+  }
+}
+
 abstract class OfflineSource extends OfflineNode {
   onended: (() => void) | null = null;
   startTime: number | null = null;
@@ -437,6 +467,14 @@ export class OfflineContext {
 
   createStereoPanner(): OfflinePanner {
     return new OfflinePanner(this);
+  }
+
+  readonly shapers: OfflineShaper[] = [];
+
+  createWaveShaper(): OfflineShaper {
+    const shaper = new OfflineShaper(this);
+    this.shapers.push(shaper);
+    return shaper;
   }
 
   createOscillator(): OfflineOscillator {

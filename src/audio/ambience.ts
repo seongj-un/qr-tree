@@ -1,6 +1,14 @@
 import type { Season } from '../theme/seasons';
+import { createCeiling, type Ceiling } from './ceiling';
 import { browserScheduler, dB, gain, Owner, type Random, type Scheduler } from './graph';
-import { createVoice, effectLevel, noiseBurst, seasonLevel, type Voice } from './voices';
+import {
+  AMBIENCE_PEAK,
+  createVoice,
+  effectLevel,
+  noiseBurst,
+  seasonLevel,
+  type Voice,
+} from './voices';
 
 /** From the design handoff ("배경음"). */
 export const AMBIENCE = {
@@ -53,8 +61,8 @@ export function createAmbience(options: AmbienceOptions): Ambience {
   let enabled = false;
   let season = options.season;
   let disposed = false;
-  /** Master gain and the effects that play through it. */
-  let shell: { master: GainNode; owner: Owner } | null = null;
+  /** Master gain, the ceiling the voices play through, and the effects. */
+  let shell: { master: GainNode; owner: Owner; ceiling: Ceiling } | null = null;
   let voice: Voice | null = null;
   /** Voices fading out after a season change, released when their fade ends. */
   const leaving = new Set<Voice>();
@@ -110,10 +118,13 @@ export function createAmbience(options: AmbienceOptions): Ambience {
       const owner = new Owner(ctx, scheduler);
       const master = gain(owner, 0);
       master.connect(ctx.destination);
-      shell = { master, owner };
+      const ceiling = createCeiling(owner, master, AMBIENCE.masterGain, AMBIENCE_PEAK[season]);
+      shell = { master, owner, ceiling };
     }
+    // The season may have changed while off or fading out.
+    shell.ceiling.set(AMBIENCE_PEAK[season]);
     if (!voice) {
-      voice = createVoice(ctx, season, shell.master, scheduler, random);
+      voice = createVoice(ctx, season, shell.ceiling.input, scheduler, random);
       voice.bus.gain.value = seasonLevel(season);
     }
     rampTo(shell.master.gain, AMBIENCE.masterGain, AMBIENCE.fadeInS);
@@ -176,7 +187,10 @@ export function createAmbience(options: AmbienceOptions): Ambience {
         old.owner.release();
         leaving.delete(old);
       });
-      voice = createVoice(ctx, season, shell.master, scheduler, random);
+      // The new season's ceiling at once, with its effect level: both seasons fade through
+      // it, so a press during the crossfade still fits under the 0.25 cap.
+      shell.ceiling.set(AMBIENCE_PEAK[season]);
+      voice = createVoice(ctx, season, shell.ceiling.input, scheduler, random);
       rampTo(voice.bus.gain, seasonLevel(season), AMBIENCE.crossfadeS);
     },
 

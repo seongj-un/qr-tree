@@ -56,11 +56,14 @@ export const SEASON_TRIM_DB: Readonly<Record<Season, number>> = {
 export const seasonLevel = (season: Season): number => dB(SEASON_TRIM_DB[season]);
 
 /**
- * Peak of the trimmed ambience at the speakers, highest channel: the highest of the 10
- * offline runs x 40 s above (spring 0.2155, summer 0.1802, autumn 0.15703), rounded up.
- * The fold and unfold sounds get what is left under the 0.25 cap; remeasure when
- * SEASON_TRIM_DB or the voices change. Birds and gusts are random, so a longer run can
- * still find a higher peak; the e2e checks a 32 s Chromium run against the cap.
+ * The ceiling of the ambience at the speakers, highest channel: the soft clipper in
+ * ceiling.ts holds every season under it, whatever the random birds and gusts do, so the
+ * fold and unfold sounds always get what is left under the 0.25 cap. Set from the
+ * highest of 10 offline runs x 40 s (spring 0.2155, summer 0.1802, autumn 0.15703),
+ * rounded up. Over 200 other seeds x 32 s, 5-7% of the runs went over it before the
+ * clipper, and the clipper bent 0.0012% (spring), 0.0014% (summer) and 0.0078% (autumn)
+ * of the samples. Remeasure that share (loudness.test.ts, MEASURE_AMBIENCE=1) when
+ * SEASON_TRIM_DB or the voices change.
  */
 export const AMBIENCE_PEAK: Readonly<Record<Season, number>> = {
   spring: 0.216,

@@ -5,10 +5,13 @@ import {
   FakeFilter,
   FakeGain,
   FakeOscillator,
+  FakeShaper,
+  type FakeNode,
   FakeVisibility,
 } from '../testing/fake-audio';
 import { SEASONS, type Season } from '../theme/seasons';
 import { AMBIENCE, createAmbience } from './ambience';
+import { CLIP } from './ceiling';
 import { dB } from './graph';
 import {
   AMBIENCE_PEAK,
@@ -49,10 +52,28 @@ function setup(season: Season = 'spring') {
     if (masters.length !== 1) throw new Error(`${masters.length} master gains`);
     return masters[0] as FakeGain;
   };
-  /** Season buses: gain nodes feeding the master. */
+  /** The ceiling in front of the master: input gain, WaveShaper, output gain. */
+  const ceiling = () => {
+    const shapers = ctx().nodes.filter((n): n is FakeShaper => n instanceof FakeShaper);
+    const shaper = shapers.find((s) => s.outputs.size > 0);
+    const input = ctx().nodes.find(
+      (n): n is FakeGain => n instanceof FakeGain && shaper !== undefined && n.outputs.has(shaper),
+    );
+    const back = shaper && ([...shaper.outputs][0] as FakeGain | undefined);
+    if (!shaper || !input || !back) throw new Error('no ceiling');
+    return { input, shaper, back };
+  };
+  /** Season buses: gain nodes feeding the ceiling. */
   const buses = () =>
-    ctx().nodes.filter((n) => n instanceof FakeGain && n.outputs.has(master())) as FakeGain[];
-  return { clock, visibility, contexts, ambience, ctx, master, buses };
+    ctx().nodes.filter(
+      (n) => n instanceof FakeGain && n.outputs.has(ceiling().input),
+    ) as FakeGain[];
+  /** Nodes that stay while the sound is on: the master and the ceiling. */
+  const shellNodes = (): FakeNode[] => {
+    const { input, shaper, back } = ceiling();
+    return [master(), input, shaper, back];
+  };
+  return { clock, visibility, contexts, ambience, ctx, master, buses, ceiling, shellNodes };
 }
 
 /**
@@ -129,16 +150,26 @@ describe('ambience', () => {
   );
 
   it('crossfades seasons over 2 s, then drops every node of the old season', () => {
-    const { ambience, ctx, master, buses, clock } = setup('spring');
+    const { ambience, ctx, buses, ceiling, shellNodes, clock } = setup('spring');
     ambience.setEnabled(true);
     clock.advance(12_000);
     const [spring] = buses();
     const springNodes = new Set(
       ctx()
         .live()
-        .filter((n) => n !== master()),
+        .filter((n) => !shellNodes().includes(n)),
+    );
+    expect(ceiling().back.gain.last()?.value).toBeCloseTo(
+      (AMBIENCE_PEAK.spring * CLIP.range) / AMBIENCE.masterGain,
+      12,
     );
     ambience.setSeason('autumn');
+    // The autumn ceiling at once, so a press in the crossfade fits under 0.25.
+    expect(ceiling().back.gain.last()).toEqual({
+      kind: 'set',
+      value: (AMBIENCE_PEAK.autumn * CLIP.range) / AMBIENCE.masterGain,
+      time: 12,
+    });
     const [, autumn] = buses();
     expect(spring?.gain.last()).toEqual({ kind: 'linear', value: 0, time: 14 });
     expect(autumn?.gain.last()).toEqual({
