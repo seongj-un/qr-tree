@@ -4,6 +4,7 @@ import { SCAN_CASES, scanCase } from '../src/testing/scan-cases';
 import type { Season } from '../src/theme/palette';
 import {
   capture,
+  captureThroughCdp,
   decode,
   expectOnlyPalette,
   offPalette,
@@ -168,44 +169,62 @@ test('a pixel ratio change alone redraws the flat QR at the new resolution', asy
   });
   await expect.poll(ratio, { timeout: 30_000 }).toBe(2);
   await expect(stage(page)).toHaveAttribute('data-state', 'idle');
-  const png = await capture(page);
+  // Through the same CDP session: Playwright's screenshot does not know the override and
+  // was not in device pixels (it failed once with 22,702 mixed pixels).
+  const png = await captureThroughCdp(page, cdp);
+  const buffer = await page
+    .locator('#scene-canvas')
+    .evaluate((c: HTMLCanvasElement) => [c.width, c.height]);
+  expect([png.width, png.height]).toEqual(buffer);
   expect(decode(png)).toBe(link.expected);
   expectOnlyPalette(png);
 });
 
-test('at a fractional pixel ratio the flat QR still reaches the screen 1:1', async ({
-  page,
-}, testInfo) => {
-  // A laptop at 125 % and a phone at 2.625: CSS lengths round to 1/64 px, so the canvas
-  // is not a whole number of device pixels by its CSS size alone.
-  const dpr = testInfo.project.name === 'desktop-1440' ? 1.25 : 2.625;
-  const viewport = page.viewportSize();
-  if (!viewport) throw new Error('no viewport');
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Emulation.setDeviceMetricsOverride', {
-    width: viewport.width,
-    height: viewport.height,
-    deviceScaleFactor: dpr,
-    mobile: false,
+// A laptop at 125 % and a phone at 2.625: CSS lengths round to 1/64 px, so the canvas is
+// a whole number of device pixels only in steps of 5 (1.25) or 21 (2.625) device pixels.
+// The ratio is set when the context is made, not by a CDP override afterwards: Playwright
+// does not know about an override, so its screenshot was not taken in device pixels and
+// the result depended on timing (main CI failed once with 32,207 mixed pixels at 1.25).
+for (const [project, dpr] of [
+  ['desktop-1440', 1.25],
+  ['mobile-360', 2.625],
+] as const) {
+  test.describe(`at a fractional pixel ratio (${dpr})`, () => {
+    test.use({ deviceScaleFactor: dpr });
+
+    test('the flat QR still reaches the screen 1:1', async ({ page }, testInfo) => {
+      test.skip(testInfo.project.name !== project, `${dpr} belongs to ${project}`);
+      expect(await page.evaluate(() => devicePixelRatio)).toBe(dpr);
+      const link = scanCase('limit');
+      await openLink(page, link.input);
+      await turn(page);
+      await waitIdle(page, 'qr');
+      // The canvas starts on a device pixel and its CSS size times the ratio is the
+      // buffer, exactly: nothing for the browser to round or stretch.
+      const placed = await page.locator('#scene-canvas').evaluate((c: HTMLCanvasElement) => {
+        const rect = c.getBoundingClientRect();
+        return {
+          width: c.width,
+          height: c.height,
+          left: rect.left * devicePixelRatio,
+          top: rect.top * devicePixelRatio,
+          dx: c.width - rect.width * devicePixelRatio,
+          dy: c.height - rect.height * devicePixelRatio,
+        };
+      });
+      testInfo.annotations.push({ type: 'canvas', description: JSON.stringify(placed) });
+      expect(Math.abs(placed.dx)).toBeLessThan(1e-6);
+      expect(Math.abs(placed.dy)).toBeLessThan(1e-6);
+      expect(Math.abs(placed.left - Math.round(placed.left))).toBeLessThan(1e-6);
+      expect(Math.abs(placed.top - Math.round(placed.top))).toBeLessThan(1e-6);
+      const png = await capture(page);
+      // The capture is in device pixels, one per buffer pixel.
+      expect([png.width, png.height]).toEqual([placed.width, placed.height]);
+      expect(decode(png)).toBe(link.expected);
+      expectOnlyPalette(png);
+    });
   });
-  const link = scanCase('limit');
-  await openLink(page, link.input);
-  await turn(page);
-  await waitIdle(page, 'qr');
-  // The buffer is the size the canvas covers on screen, to the device pixel.
-  const size = await page.locator('#scene-canvas').evaluate((c: HTMLCanvasElement) => {
-    const rect = c.getBoundingClientRect();
-    return {
-      dx: c.width - rect.width * devicePixelRatio,
-      dy: c.height - rect.height * devicePixelRatio,
-    };
-  });
-  expect(Math.abs(size.dx)).toBeLessThan(0.5);
-  expect(Math.abs(size.dy)).toBeLessThan(0.5);
-  const png = await capture(page);
-  expect(decode(png)).toBe(link.expected);
-  expectOnlyPalette(png);
-});
+}
 
 /**
  * Press the stage and count the animation frames drawn until the scene is idle.

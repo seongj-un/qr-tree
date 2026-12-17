@@ -1,6 +1,6 @@
 /**
  * The one place design values come from. `palette.json` is Apollo-Jun's design palette
- * (version 3, 2026-12-17), copied unchanged from the design handoff
+ * (version 6, 2026-12-17), copied unchanged from the design handoff
  * (`~/work/design/qr-tree/palette.json`); to update it, copy the new file over it.
  * Everything else reads it through the types and helpers below.
  */
@@ -28,7 +28,10 @@ export interface SeasonPalette {
   /** Accessible name of the color group ("꽃 색" or "잎 색"). */
   leafLabel: string;
   grass: {
+    /** Lower part of a blade. */
     blades: Triple<Hex>;
+    /** Blade tips: one step lighter green, or `tip` on spring's pink-tipped blades. */
+    tipLight: Hex;
     tip: Hex | null;
     tipShare: number;
     /** Flat QR: grass modules (finder patterns and the edge band), by tone 0-2. */
@@ -37,6 +40,95 @@ export interface SeasonPalette {
   fallen: { count: number; radiusOfSlab: number; size: readonly [number, number] };
   particles: { kind: 'none' | 'rain'; count: number };
   leaf: { default: string; options: readonly LeafOption[] };
+}
+
+type Range = readonly [number, number];
+
+/** `tree` in palette.json, in tree lattice units (slab width / treeLattice). */
+export interface TreeParams {
+  heightOfSlab: number;
+  trunkShare: number;
+  leaderShare: number;
+  trunkRadius: Range;
+  leaderRadius: Range;
+  lean: number;
+  barkBand: number;
+  mainBranches: Range;
+  mainFrom: Range;
+  mainElevationDeg: Range;
+  mainReach: Range;
+  branchRadius: Range;
+  twigRadius: Range;
+  branchPiece: number;
+  branchColor: 'dark' | 'light';
+  subPerBranch: Range;
+  subScale: number;
+  clusterRadius: Range;
+  clusterStretch: number;
+  clusterHang: number;
+  curtain: Range;
+  midClusters: readonly number[];
+  gapNoise: number;
+  gapEdge: number;
+  clusterOverlap: number;
+  leaf: LeafParams;
+  envelope: {
+    radiusOfSlab: number;
+    bottomShare: number;
+    frontBottomShare: number;
+    widestAt: number;
+    topRadiusShare: number;
+  };
+}
+
+/** `tree.leaf`: leaf cards on the crown volume. */
+export interface LeafParams {
+  shape: 'maple5';
+  size: Range;
+  grid: { cell: number; close: number; fillColumns: boolean };
+  perCell: Range;
+  patch: {
+    minShare: number;
+    maxCrack: number;
+    res: number;
+    perUnit: number;
+    passes: number;
+    channel: { above: number; widen: number };
+  };
+  pushOut: Range;
+  /** Outer cards pushed far off the surface, at most `maxOver` past the crown outline. */
+  sprig: { share: number; out: Range; maxOver: number; attach: number };
+  holes: {
+    target: number;
+    res: number;
+    bandFrom: number;
+    max: number;
+    radius: Range;
+    spacing: number;
+    topShare: number;
+    edge: number;
+    /** Largest share of a hole's disc that wood may cover. */
+    woodMax: number;
+  };
+  /** Small notches in the crown outline (fix 6). */
+  bites: { count: number; depth: number; radius: Range; spacing: number };
+  branchWindow: { target: number; width: number; minReach: number };
+  shellScale: number;
+  edge: number;
+  outward: number;
+  face: number;
+  lift: number;
+  jitter: number;
+  onBranch: number;
+  onTwig: number;
+  onBranchStep: number;
+  lightAbove: number;
+  shadeBelow: number;
+  flatten: number;
+  albedo: number;
+  window: { height: number; halfWidth: number };
+  density: number;
+  max: number;
 }
 
 export interface DesignPalette {
@@ -56,7 +148,19 @@ export interface DesignPalette {
     grassBand: number;
     treeLattice: number;
   };
-  tree: { leafVoxelHeight: number };
+  /** Grass blades on grass modules (design handoff, ground and grass; palette version 6). */
+  grass: {
+    perModule: readonly [number, number];
+    height: readonly [number, number];
+    width: readonly [number, number];
+    spread: number;
+    lean: readonly [number, number];
+    tipFrom: number;
+    flatten: number;
+    albedo: number;
+  };
+  /** Tree generation values (design handoff, tree section); typed where the generator reads them. */
+  tree: TreeParams;
   camera: {
     tree: { azimuthDeg: number; elevationDeg: number; fill: number };
     flat: { azimuthDeg: number; elevationDeg: number };

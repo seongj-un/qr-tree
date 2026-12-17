@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page } from '@playwright/test';
+import { expect, type CDPSession, type Locator, type Page } from '@playwright/test';
 import jsQR from 'jsqr';
 import { PNG } from 'pngjs';
 import { checkPalette, type PaletteReport } from '../src/testing/palette-check';
@@ -67,7 +67,29 @@ export interface PixelBox {
  * box stays off the code and its quiet zone.
  */
 export async function capture(page: Page, which = canvas(page)): Promise<PNG> {
-  const png = PNG.sync.read(await which.screenshot());
+  return maskBrand(page, which, PNG.sync.read(await which.screenshot()));
+}
+
+/**
+ * The same capture taken through a CDP session that overrode the device metrics. Playwright
+ * does not know about such an override, so its own screenshot is not in device pixels then
+ * and mixes module edges by timing. This one asks Chromium directly: clip in CSS px, scale
+ * 1, so the image has one pixel per device pixel at the overridden ratio.
+ */
+export async function captureThroughCdp(
+  page: Page,
+  cdp: CDPSession,
+  which = canvas(page),
+): Promise<PNG> {
+  const rect = await which.evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect);
+  const { data } = await cdp.send('Page.captureScreenshot', {
+    format: 'png',
+    clip: { x: rect.x, y: rect.y, width: rect.width, height: rect.height, scale: 1 },
+  });
+  return maskBrand(page, which, PNG.sync.read(Buffer.from(data, 'base64')));
+}
+
+async function maskBrand(page: Page, which: Locator, png: PNG): Promise<PNG> {
   const box = await brandBox(page, which, png);
   if (box) {
     const [r, g, b] = hexToRgb(PAGE_BACKGROUND);

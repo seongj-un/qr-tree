@@ -1,44 +1,41 @@
-export const VOXEL_KINDS = ['trunk', 'branch', 'leaf', 'blossom', 'grass'] as const;
+export type Vec3 = [number, number, number];
+
+/** Which part of the wood a cylinder piece belongs to. */
+export type WoodTag = 'trunk' | 'branch' | 'twig';
 
 /**
- * - trunk, branch, leaf: the tree itself.
- * - blossom: a spot on the outside of the canopy where a flower can appear (spring).
- * - grass: a spot on the ground around the trunk where a tuft can appear.
- *   Seasons decide later which of these are shown.
+ * One tapered cylinder piece of the trunk or a branch, in tree lattice units (slab width /
+ * treeLattice), y = 0 on the tile tops. Drawn as a 6-sided unit cylinder from `a` to `b`.
  */
-export type VoxelKind = (typeof VOXEL_KINDS)[number];
+export interface WoodPiece {
+  readonly a: Vec3;
+  readonly b: Vec3;
+  readonly r: number;
+  readonly tag: WoodTag;
+  /** Index into `scene.trunk`: 0 light band, 1 base band, 2 root. */
+  readonly color: 0 | 1 | 2;
+}
 
-export interface Voxel {
-  /** Tree grid position; y = 0 is the first layer above the ground, x/z = 0 is the trunk. */
+/** One maple leaf card: centre, facing normal, roll about the normal, radius. */
+export interface LeafCard {
   readonly x: number;
   readonly y: number;
   readonly z: number;
-  readonly kind: VoxelKind;
-  /**
-   * Fixed per position, uniform in [0, 1). A density `d` for a kind shows the voxels
-   * with `rank < d`; voxels of a kind are listed in ascending rank, so that is a prefix.
-   */
-  readonly rank: number;
-  /** Brightness variation in [0, 1), applied by the renderer on top of the kind color. */
-  readonly shade: number;
+  readonly n: Vec3;
+  readonly roll: number;
+  readonly size: number;
+  /** Index into the leaf color's `shades`: 0 lit, 1 base, 2 shade. */
+  readonly tone: 0 | 1 | 2;
 }
 
 export interface TreeModel {
-  /** Voxels grouped by kind (VOXEL_KINDS order), ascending rank within a kind. */
-  readonly voxels: readonly Voxel[];
-  /** Edge length of one tree voxel, in QR modules. */
-  readonly unit: number;
-  /** Largest |x| and |z| any voxel may have. */
-  readonly radius: number;
-  readonly stats: TreeStats;
-}
-
-export interface TreeStats {
+  readonly wood: readonly WoodPiece[];
+  readonly leaves: readonly LeafCard[];
+  /** Tree height H in lattice units (slab width x heightOfSlab). */
   readonly height: number;
-  readonly spanX: number;
-  readonly spanZ: number;
-  readonly branchTips: number;
-  readonly counts: Readonly<Record<VoxelKind, number>>;
-  /** Leaves, blossoms and grass dropped to stay under the voxel limit. */
-  readonly trimmed: number;
+  readonly trunkHeight: number;
+  /** Leaf clusters the crown volume was painted from. */
+  readonly clusters: number;
+  /** Leaf density actually used (lowered when the instance limit is reached). */
+  readonly density: number;
 }
