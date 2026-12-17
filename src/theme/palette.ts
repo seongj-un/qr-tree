@@ -64,6 +64,9 @@ export interface DesignPalette {
   light: {
     hemisphere: { sky: Hex; ground: Hex; intensity: number };
     sun: { color: Hex; intensity: number; direction: readonly [number, number, number] };
+    receiveShadow: Readonly<
+      Record<'tiles' | 'slab' | 'leaves' | 'wood' | 'grass' | 'fallen', boolean>
+    >;
     shadow: { mapSize: number; radius: number; bias: number; normalBias: number };
   };
   scene: {
