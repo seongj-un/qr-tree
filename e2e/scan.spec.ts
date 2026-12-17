@@ -170,8 +170,9 @@ test('a typed link replaces the code and the share hash; a bad one shows an erro
   await input.press('Enter');
   await expect(input).toHaveValue('https://example.com/typed?x=1');
   await waitIdle(page, 'tree');
+  // The season and color keys come along with their defaults.
   expect(await page.evaluate(() => location.hash)).toBe(
-    `#u=${encodeURIComponent('https://example.com/typed?x=1')}`,
+    `#u=${encodeURIComponent('https://example.com/typed?x=1')}&s=spring&c=cherry`,
   );
 
   await input.fill('javascript:alert(1)');

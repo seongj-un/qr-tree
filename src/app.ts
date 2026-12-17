@@ -4,7 +4,7 @@ import { drawFlatQr } from './scene/fallback2d';
 import { watchPixelRatio } from './scene/pixel-ratio';
 import { QrTreeScene, type SceneState } from './scene/scene';
 import type { Mode } from './scene/transition';
-import { parseShareHash, serializeShareHash } from './share';
+import { parseShareHash, replaceShareHash, type ShareState } from './share';
 import { getPalette } from './theme/palette';
 
 const ERROR_TEXT: Record<LinkError, string> = {
@@ -36,6 +36,7 @@ export function startApp(): void {
   const fallbackNote = byId('fallback-note', HTMLElement);
   const palette = getPalette();
 
+  let share = readShare();
   let current: { url: string; qr: QrMatrix } | null = null;
   let scene: QrTreeScene | null = null;
   let mode: Mode = 'tree';
@@ -117,8 +118,9 @@ export function startApp(): void {
       return;
     }
     showError(null);
+    share = { ...share, url: result.url };
     // replaceState does not fire hashchange; show() runs directly.
-    history.replaceState(null, '', serializeShareHash({ url: result.url }));
+    replaceShareHash(share);
     show(result.url);
   });
 
@@ -133,8 +135,14 @@ export function startApp(): void {
 
   window.addEventListener('hashchange', () => {
     showError(null);
-    show(parseShareHash(location.hash).url);
+    share = readShare();
+    show(share.url);
   });
 
-  show(parseShareHash(location.hash).url);
+  show(share.url);
+}
+
+function readShare(): ShareState {
+  const { url, season, color } = parseShareHash(location.hash);
+  return { url, season, color };
 }
