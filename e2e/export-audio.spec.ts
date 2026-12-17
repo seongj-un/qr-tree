@@ -5,6 +5,7 @@ import { exportModulePx } from '../src/export/qr-image';
 import { encodeQr } from '../src/qr';
 import { scanCase } from '../src/testing/scan-cases';
 import {
+  canvas,
   capture,
   decode,
   expectOnlyPalette,
@@ -52,12 +53,17 @@ for (const name of ['short', 'long-200']) {
 
 test('the scene image is a 2048 px opaque render, and the screen is unchanged after it', async ({
   page,
-}) => {
+}, testInfo) => {
   const problems = watchProblems(page);
   const link = scanCase('query');
   await openLink(page, link.input);
   await toggle(page).click();
   await waitIdle(page, 'qr');
+  // Put a one-line message in the status line first, so the scene save only swaps one
+  // line for another and the layout around the canvas cannot move with the fonts.
+  await download(page, '#save-qr');
+  await expect(status(page)).toHaveText('QR 이미지를 내려받았어요.');
+  const boxBefore = await canvas(page).boundingBox();
   const before = await capture(page);
 
   const file = await download(page, '#save-scene');
@@ -75,10 +81,20 @@ test('the scene image is a 2048 px opaque render, and the screen is unchanged af
   expect(colors.size).toBeGreaterThan(50);
   await expect(status(page)).toHaveText('장면 이미지를 내려받았어요.');
 
-  // The flat QR on screen came back exactly: same pixels, palette only, decodes.
+  // The flat QR on screen came back exactly: same place, same pixels, palette only, decodes.
   await waitIdle(page, 'qr');
+  expect(await canvas(page).boundingBox(), 'the canvas moved or changed size').toEqual(boxBefore);
   const after = await capture(page);
-  expect(after.data.equals(before.data)).toBe(true);
+  if (!after.data.equals(before.data)) {
+    // Keep both frames in the report so a CI-only difference can be looked at.
+    for (const [name, png] of [
+      ['before', before],
+      ['after', after],
+    ] as const) {
+      await testInfo.attach(`${name}.png`, { body: PNG.sync.write(png), contentType: 'image/png' });
+    }
+  }
+  expect(after.data.equals(before.data), 'the flat QR changed after the export').toBe(true);
   expectOnlyPalette(after);
   expect(decode(after)).toBe(link.expected);
   expect(problems).toEqual([]);

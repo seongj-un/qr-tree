@@ -50,9 +50,12 @@ body {
   gap: 8px;
 }
 
+/* A fixed line height: with `normal`, a taller fallback font for Korean text grows the
+   line when a message arrives, and the scene above it shrinks. */
 .tool-status {
   flex-basis: 100%;
-  min-height: 1.25em;
+  line-height: 1.5;
+  min-height: 1.5em;
 }
 
 .link-form button,
