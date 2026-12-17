@@ -1,4 +1,12 @@
-import { BoxGeometry, Color, Group, InstancedMesh, MeshLambertMaterial } from 'three';
+import {
+  Box3,
+  BoxGeometry,
+  Color,
+  Group,
+  InstancedMesh,
+  MeshLambertMaterial,
+  Vector3,
+} from 'three';
 import { VOXEL_KINDS, type TreeModel, type VoxelKind } from '../tree/types';
 import type { Hex, TreeColors } from '../theme/palette';
 
@@ -130,9 +138,22 @@ export class TreeMesh {
     return this.fold;
   }
 
-  /** World-space top of the standing tree, for framing. */
+  /** World-space top of the standing tree. */
   get topY(): number {
     return this.groundTop + this.model.stats.height * this.model.unit;
+  }
+
+  /** World-space bounds of the standing tree, for framing. */
+  bounds(): Box3 {
+    const box = new Box3();
+    const u = this.model.unit;
+    for (const v of this.model.voxels) {
+      box.expandByPoint(new Vector3((v.x - 0.5) * u, this.groundTop + v.y * u, (v.z - 0.5) * u));
+      box.expandByPoint(
+        new Vector3((v.x + 0.5) * u, this.groundTop + (v.y + 1) * u, (v.z + 0.5) * u),
+      );
+    }
+    return box;
   }
 
   dispose(): void {

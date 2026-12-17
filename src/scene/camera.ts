@@ -39,21 +39,28 @@ export function topOrientation(): Quaternion {
   return orientation(new Vector3(0, 1, 0), new Vector3(0, 0, -1));
 }
 
-/** Frame `box` from `quaternion`, centered, with `margin` around it. */
-export function fitBox(box: Box3, quaternion: Quaternion, aspect: number, margin: number): View {
+/** Frame `boxes` from `quaternion`, centered, with `margin` around them. */
+export function fitBox(
+  boxes: readonly Box3[],
+  quaternion: Quaternion,
+  aspect: number,
+  margin: number,
+): View {
   const inverse = quaternion.clone().invert();
   const min = new Vector3(Infinity, Infinity, Infinity);
   const max = new Vector3(-Infinity, -Infinity, -Infinity);
   const corner = new Vector3();
-  for (let i = 0; i < 8; i++) {
-    corner.set(
-      i & 1 ? box.max.x : box.min.x,
-      i & 2 ? box.max.y : box.min.y,
-      i & 4 ? box.max.z : box.min.z,
-    );
-    corner.applyQuaternion(inverse);
-    min.min(corner);
-    max.max(corner);
+  for (const box of boxes) {
+    for (let i = 0; i < 8; i++) {
+      corner.set(
+        i & 1 ? box.max.x : box.min.x,
+        i & 2 ? box.max.y : box.min.y,
+        i & 4 ? box.max.z : box.min.z,
+      );
+      corner.applyQuaternion(inverse);
+      min.min(corner);
+      max.max(corner);
+    }
   }
   // Center in camera space, then back to world space (depth stays at the box center).
   const center = new Vector3(
@@ -67,6 +74,35 @@ export function fitBox(box: Box3, quaternion: Quaternion, aspect: number, margin
     quaternion: quaternion.clone(),
     target: center,
     halfHeight: Math.max(halfHeight, halfWidth / aspect) * (1 + margin),
+  };
+}
+
+/**
+ * The flat QR from straight above, scaled so one module is a whole number of device
+ * pixels and every module edge falls on a pixel boundary. Blended edges between
+ * pixels are what make a dense code (3-4 px per module) unreadable.
+ *
+ * `margin` is the least empty space around the code, as a share of its size.
+ */
+export function topViewSnapped(
+  extent: number,
+  groundTop: number,
+  widthPx: number,
+  heightPx: number,
+  margin: number,
+): View & { modulePx: number } {
+  const room = Math.min(widthPx, heightPx) / (1 + margin);
+  const modulePx = Math.max(1, Math.floor(room / extent));
+  const sidePx = extent * modulePx;
+  // World x maps to pixel (x - target.x) * modulePx + widthPx / 2; z likewise, downwards.
+  const frac = (v: number) => v - Math.floor(v);
+  const shiftX = frac(widthPx / 2 - sidePx / 2) / modulePx;
+  const shiftZ = frac(heightPx / 2 - sidePx / 2) / modulePx;
+  return {
+    quaternion: topOrientation(),
+    target: new Vector3(shiftX, groundTop, shiftZ),
+    halfHeight: heightPx / modulePx / 2,
+    modulePx,
   };
 }
 

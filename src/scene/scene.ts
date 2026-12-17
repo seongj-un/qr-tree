@@ -6,6 +6,7 @@ import {
   OrthographicCamera,
   PCFShadowMap,
   Scene,
+  Vector2,
   Vector3,
   WebGLRenderer,
 } from 'three';
@@ -16,7 +17,7 @@ import {
   applyView,
   fitBox,
   lerpView,
-  topOrientation,
+  topViewSnapped,
   treeOrientation,
   VIEW,
   type View,
@@ -142,12 +143,8 @@ export class QrTreeScene {
     this.frame = requestAnimationFrame(this.tick);
   }
 
+  /** Draw again at the canvas's current size (called by the ResizeObserver). */
   resize(): void {
-    const width = Math.max(1, this.canvas.clientWidth);
-    const height = Math.max(1, this.canvas.clientHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO));
-    this.renderer.setSize(width, height, false);
-    this.updateViews();
     this.invalidate();
   }
 
@@ -164,8 +161,8 @@ export class QrTreeScene {
 
   private readonly tick = (time: number): void => {
     this.frame = 0;
-    // Clamp long gaps (background tab, slow frame) so the animation never jumps unseen.
-    const dt = Math.min(100, Math.max(0, time - this.lastTime));
+    // Follow the clock on slow devices, but cap a long gap (a tab coming back) at a few frames.
+    const dt = Math.min(250, Math.max(0, time - this.lastTime));
     this.lastTime = time;
     if (this.transition.moving) this.transition.step(dt);
     this.draw();
@@ -189,23 +186,42 @@ export class QrTreeScene {
   }
 
   private draw(): void {
+    // Every frame uses the size the canvas has now, so no frame is drawn stretched.
+    if (this.syncSize()) this.updateViews();
     const { fold, camera, flat } = this.transition.phases();
     this.tree?.setFold(fold);
     if (this.ground) this.ground.material.flat = flat;
     if (this.treeView && this.qrView) {
-      const aspect = this.aspect();
       applyView(
         this.camera,
         lerpView(this.treeView, this.qrView, camera),
-        aspect,
+        this.aspect(),
         this.cameraDistance(),
       );
     }
     this.renderer.render(this.scene, this.camera);
   }
 
+  private readonly bufferSize = new Vector2();
+  private sizeKey = '';
+
+  /** Match the drawing buffer to the canvas's CSS size; true when it changed. */
+  private syncSize(): boolean {
+    const width = Math.max(1, this.canvas.clientWidth);
+    const height = Math.max(1, this.canvas.clientHeight);
+    const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
+    const key = `${width}x${height}@${ratio}`;
+    if (key === this.sizeKey) return false;
+    this.sizeKey = key;
+    this.renderer.setPixelRatio(ratio);
+    this.renderer.setSize(width, height, false);
+    return true;
+  }
+
+  /** Aspect of the drawing buffer (whole pixels), which is what the camera must match. */
   private aspect(): number {
-    return Math.max(1, this.canvas.clientWidth) / Math.max(1, this.canvas.clientHeight);
+    const size = this.renderer.getDrawingBufferSize(this.bufferSize);
+    return Math.max(1, size.x) / Math.max(1, size.y);
   }
 
   private cameraDistance(): number {
@@ -218,16 +234,24 @@ export class QrTreeScene {
     if (!this.ground || !this.tree) return;
     const half = this.ground.extent / 2;
     const aspect = this.aspect();
-    const sceneBox = new Box3(
-      new Vector3(-half, 0, -half),
-      new Vector3(half, this.tree.topY, half),
-    );
     const groundBox = new Box3(
       new Vector3(-half, 0, -half),
       new Vector3(half, this.ground.top, half),
     );
-    this.treeView = fitBox(sceneBox, treeOrientation(), aspect, VIEW.treeMargin);
-    this.qrView = fitBox(groundBox, topOrientation(), aspect, VIEW.qrMargin);
+    this.treeView = fitBox(
+      [groundBox, this.tree.bounds()],
+      treeOrientation(),
+      aspect,
+      VIEW.treeMargin,
+    );
+    const size = this.renderer.getDrawingBufferSize(this.bufferSize);
+    this.qrView = topViewSnapped(
+      this.ground.extent,
+      this.ground.top,
+      Math.max(1, size.x),
+      Math.max(1, size.y),
+      VIEW.qrMargin,
+    );
   }
 
   private fitLight(extent: number, top: number): void {
