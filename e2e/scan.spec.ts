@@ -5,18 +5,16 @@ import {
   canvas,
   capture,
   decode,
+  expectOnlyPalette,
+  offPalette,
   openLink,
   scene,
-  strayShare,
   toggle,
   waitIdle,
   watchProblems,
 } from './helpers';
 
-/** Antialiased edges are blends of palette colors; anything beyond this is left on the cells. */
-const MAX_STRAY_IN_QR = 0.002;
-
-test.describe('flat QR mode decodes from the real WebGL canvas', () => {
+test.describe('flat QR mode decodes from the real WebGL canvas, in exact palette colors', () => {
   for (const c of SCAN_CASES) {
     test(`decodes ${c.name}`, async ({ page }, testInfo) => {
       const problems = watchProblems(page);
@@ -26,13 +24,13 @@ test.describe('flat QR mode decodes from the real WebGL canvas', () => {
 
       const png = await capture(page);
       const decoded = decode(png);
-      const stray = strayShare(png);
+      const { off, pixels } = offPalette(png);
       testInfo.annotations.push({
         type: 'scan',
-        description: JSON.stringify({ case: c.name, ok: decoded === c.expected, stray }),
+        description: JSON.stringify({ case: c.name, ok: decoded === c.expected, off, pixels }),
       });
       expect(decoded).toBe(c.expected);
-      expect(stray).toBeLessThan(MAX_STRAY_IN_QR);
+      expectOnlyPalette(png);
       expect(problems).toEqual([]);
     });
   }
@@ -45,9 +43,9 @@ test('still decodes after tree -> QR -> tree -> QR, by button and by tapping the
   const link = scanCase('query');
   await openLink(page, link.input);
 
-  const tree = await capture(page);
-  // The tree is on screen in tree mode: plenty of non-ground colors.
-  expect(strayShare(tree)).toBeGreaterThan(0.02);
+  // The tree and the lighting are on screen in tree mode: the same check must see them.
+  const tree = offPalette(await capture(page));
+  expect(tree.off / tree.pixels).toBeGreaterThan(0.02);
 
   await toggle(page).click();
   await waitIdle(page, 'qr');
@@ -64,7 +62,7 @@ test('still decodes after tree -> QR -> tree -> QR, by button and by tapping the
   await waitIdle(page, 'qr');
   const png = await capture(page);
   expect(decode(png)).toBe(link.expected);
-  expect(strayShare(png)).toBeLessThan(MAX_STRAY_IN_QR);
+  expectOnlyPalette(png);
   expect(problems).toEqual([]);
 });
 
@@ -81,7 +79,9 @@ test('a second press mid-transition turns back to the tree, then QR still decode
 
   await toggle(page).click();
   await waitIdle(page, 'qr');
-  expect(decode(await capture(page))).toBe(link.expected);
+  const png = await capture(page);
+  expect(decode(png)).toBe(link.expected);
+  expectOnlyPalette(png);
 });
 
 test('reduced motion switches without the animation', async ({ page }) => {
@@ -103,7 +103,9 @@ test('reduced motion switches without the animation', async ({ page }) => {
   );
   expect(elapsed).toBeLessThan(TRANSITION.durationMs / 2);
   await waitIdle(page, 'qr');
-  expect(decode(await capture(page))).toBe(link.expected);
+  const png = await capture(page);
+  expect(decode(png)).toBe(link.expected);
+  expectOnlyPalette(png);
 });
 
 test('a typed link replaces the code and the share hash; a bad one shows an error', async ({
@@ -128,7 +130,9 @@ test('a typed link replaces the code and the share hash; a bad one shows an erro
 
   await toggle(page).click();
   await waitIdle(page, 'qr');
-  expect(decode(await capture(page))).toBe('https://example.com/typed?x=1');
+  const png = await capture(page);
+  expect(decode(png)).toBe('https://example.com/typed?x=1');
+  expectOnlyPalette(png);
   expect(problems).toEqual([]);
 });
 

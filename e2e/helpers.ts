@@ -1,7 +1,8 @@
 import { expect, type Page } from '@playwright/test';
 import jsQR from 'jsqr';
 import { PNG } from 'pngjs';
-import { getPalette, hexToRgb, type Hex } from '../src/theme/palette';
+import { checkPalette, flatQrColors, type PaletteReport } from '../src/testing/palette-check';
+import { getPalette, type Palette } from '../src/theme/palette';
 
 export const scene = (page: Page) => page.locator('#scene');
 export const toggle = (page: Page) => page.locator('#mode-toggle');
@@ -52,46 +53,16 @@ export function decode(png: PNG): string | null {
   return jsQR(data, png.width, png.height, { inversionAttempts: 'dontInvert' })?.data ?? null;
 }
 
-type Rgb = [number, number, number];
-
-/** Squared distance from (r, g, b) to the segment a-b in RGB space. */
-function distanceToSegment(r: number, g: number, b: number, a: Rgb, c: Rgb): number {
-  const [ar, ag, ab] = a;
-  const dr = c[0] - ar;
-  const dg = c[1] - ag;
-  const db = c[2] - ab;
-  const len2 = dr * dr + dg * dg + db * db || 1;
-  const t = Math.min(1, Math.max(0, ((r - ar) * dr + (g - ag) * dg + (b - ab) * db) / len2));
-  return (r - ar - dr * t) ** 2 + (g - ag - dg * t) ** 2 + (b - ab - db * t) ** 2;
+/**
+ * Pixels of a capture that are not exactly a flat QR color of `palette` (see
+ * checkPalette). In QR mode this must be 0.
+ */
+export function offPalette(png: PNG, palette: Palette = getPalette()): PaletteReport {
+  return checkPalette(png.data, flatQrColors(palette));
 }
 
-/**
- * Share of pixels that are neither a palette ground color, the background, nor an
- * antialiased blend of two of them. In QR mode anything else is something left on the
- * cells (tree, shadow, light).
- */
-export function strayShare(png: PNG, tolerance = 20): number {
-  const { ground, background } = getPalette();
-  const colors: Hex[] = [ground.dark, ground.light, ground.quiet, background];
-  const rgb = colors.map(hexToRgb);
-  const pairs: [Rgb, Rgb][] = [];
-  rgb.forEach((a, i) => rgb.slice(i).forEach((c) => pairs.push([a, c])));
-  const limit = tolerance * tolerance;
-  const data = png.data;
-  let stray = 0;
-  const pixels = png.width * png.height;
-  for (let i = 0; i < pixels; i++) {
-    const r = data[i * 4] ?? 0;
-    const g = data[i * 4 + 1] ?? 0;
-    const b = data[i * 4 + 2] ?? 0;
-    let clean = false;
-    for (const [a, c] of pairs) {
-      if (distanceToSegment(r, g, b, a, c) <= limit) {
-        clean = true;
-        break;
-      }
-    }
-    if (!clean) stray++;
-  }
-  return stray / pixels;
+/** Fail with the off colors in the message, so a failure says what was left on the cells. */
+export function expectOnlyPalette(png: PNG, palette: Palette = getPalette()): void {
+  const report = offPalette(png, palette);
+  expect(report.off, `off-palette pixels: ${report.samples.join(', ')}`).toBe(0);
 }
