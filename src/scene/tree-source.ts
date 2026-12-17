@@ -27,6 +27,13 @@ export function createTreeSource(): TreeSource {
   let waiting: ((tree: TreeInstances, via: TreeVia) => void) | null = null;
   let pending: { link: string; cells: Cells } | null = null;
   let worker: Worker | null = null;
+  /**
+   * The fallback, only when no module worker can run (Chrome 80, Safari 15 and Firefox 114
+   * added them) or the worker script fails to load: the tree is grown in one task on the
+   * page's own thread, which blocked it for 0.35-0.6 s in review on the build server
+   * (longer on slow phones), over the 50 ms rule. Kept on purpose (Hermes decision): a late
+   * tree is better than no tree.
+   */
   const local = (id: number, link: string, cells: Cells): void => {
     setTimeout(() => {
       if (id !== latest || !waiting) return;
