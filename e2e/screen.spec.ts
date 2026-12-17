@@ -281,6 +281,59 @@ test('the save and share menu works from the keyboard', async ({ page }) => {
   await expect(share).toBeFocused();
 });
 
+// Issue #13: a press inside the menu off its items (the padding, the separator) sent the
+// focus to the page body, and Esc then no longer closed the menu. Mouse on the separator
+// and the top padding at 1440, touch on the top padding at 360, as QA reproduced it.
+test('a press inside the menu off its items keeps the focus there, and Esc closes it', async ({
+  page,
+}, testInfo) => {
+  const touch = testInfo.project.use.hasTouch === true;
+  await openLink(page, scanCase('short').input);
+  await waitIdle(page, 'tree');
+  const share = page.locator('#share');
+  const menu = page.locator('#share-menu');
+  const focusInMenu = () =>
+    page.evaluate(() => {
+      const box = document.getElementById('share-menu');
+      return box !== null && box.contains(document.activeElement);
+    });
+  const spots: ('separator' | 'padding')[] = touch ? ['padding'] : ['separator', 'padding'];
+  for (const spot of spots) {
+    await (touch ? share.tap() : share.click());
+    await expect(menu).toHaveCount(1);
+    const box = await (spot === 'separator' ? menu.locator('hr') : menu).boundingBox();
+    if (!box) throw new Error(`no box for the ${spot}`);
+    // The middle of the separator, or 2 px into the menu's top padding.
+    const x = box.x + box.width / 2;
+    const y = spot === 'separator' ? box.y + box.height / 2 : box.y + 2;
+    expect(
+      await page.evaluate(([px, py]) => document.elementFromPoint(px, py)?.tagName, [
+        x,
+        y,
+      ] as const),
+      `${spot} is what the press lands on`,
+    ).toBe(spot === 'separator' ? 'HR' : 'DIV');
+    await (touch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
+    await expect(menu, `${spot}: the menu stays open`).toHaveCount(1);
+    expect(await focusInMenu(), `${spot}: the focus stays in the menu`).toBe(true);
+    // The keyboard carries on from there.
+    await page.keyboard.press('ArrowDown');
+    expect(await focusInMenu()).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(menu, `${spot}: Esc closes the menu`).toHaveCount(0);
+    await expect(share).toBeFocused();
+  }
+
+  // Esc closes the open menu wherever the focus is, the page body included.
+  await (touch ? share.tap() : share.click());
+  await expect(menu).toHaveCount(1);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(menu, 'Esc from the body closes the menu').toHaveCount(0);
+  await expect(share).toBeFocused();
+});
+
 // Issue #11: the press that closed the menu also turned the tree into the code and left
 // the focus on the stage. A click at 1440 and a tap at 360, as QA reproduced it.
 test('a press on the stage while the menu is open only closes the menu', async ({
