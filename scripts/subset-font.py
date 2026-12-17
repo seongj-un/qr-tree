@@ -55,7 +55,39 @@ def rename(font):
         if record.nameID in names:
             table.setName(names[record.nameID], record.nameID, record.platformID,
                           record.platEncID, record.langID)
-    # Named instances and STAT entries keep their style names ("Bold"), not the family.
+    # Named instances keep their style names ("Bold"); their PostScript names
+    # ("PretendardVariable-Bold") show in design tools, so they take the new family.
+    for instance in font["fvar"].instances:
+        if instance.postscriptNameID in (None, 0xFFFF):
+            continue
+        style = table.getDebugName(instance.subfamilyNameID).replace(" ", "")
+        for record in list(table.names):
+            if record.nameID == instance.postscriptNameID:
+                table.setName(f"{POSTSCRIPT}-{style}", record.nameID, record.platformID,
+                              record.platEncID, record.langID)
+
+
+def font_names(font):
+    """Every name the font is known by: the family and style IDs, and the names that
+    the variation tables (fvar instances and axes, STAT) point at."""
+    ids = {1, 2, 3, 4, 6, 16, 17, 18, 21, 22, 25}
+    fvar = font["fvar"]
+    for instance in fvar.instances:
+        ids.update({instance.subfamilyNameID, instance.postscriptNameID})
+    ids.update(axis.axisNameID for axis in fvar.axes)
+    if "STAT" in font:
+        stat = font["STAT"].table
+        if stat.DesignAxisRecord:
+            ids.update(axis.AxisNameID for axis in stat.DesignAxisRecord.Axis)
+        if stat.AxisValueArray:
+            ids.update(value.ValueNameID for value in stat.AxisValueArray.AxisValue)
+    ids.discard(None)
+    ids.discard(0xFFFF)
+    return [(r.nameID, r.toUnicode()) for r in font["name"].names if r.nameID in ids]
+
+
+# The OFL Reserved Font Names of the source (its OFL.txt).
+RESERVED = ("Pretendard", "Source", "Inter", "M PLUS 1")
 
 
 def main():
@@ -79,7 +111,11 @@ def main():
     font.flavor = "woff2"
     font.save(out)
 
-    covered = set(chr(c) for c in TTFont(out).getBestCmap())
+    saved = TTFont(out)
+    reserved = [(i, n) for i, n in font_names(saved) if any(r in n for r in RESERVED)]
+    if reserved:
+        sys.exit(f"reserved font names left: {reserved}")
+    covered = set(chr(c) for c in saved.getBestCmap())
     missing = sorted(chars - covered)
     if missing:
         sys.exit(f"the source font lacks: {''.join(missing)}")

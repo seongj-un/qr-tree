@@ -193,6 +193,29 @@ async function measure(page: Page): Promise<Level> {
   });
 }
 
+/**
+ * Press the stage (fold or unfold sound) and return the highest channel peak over the
+ * next second: two analyser windows of 0.74 s, read 0.35 s and 1.05 s after the press.
+ */
+async function pressPeak(page: Page): Promise<number> {
+  return page.evaluate(async () => {
+    const probe = (window as unknown as { audioProbe?: { channels: AnalyserNode[] } }).audioProbe;
+    const stage = document.getElementById('stage');
+    if (!probe || !stage) return Infinity;
+    const data = new Float32Array(32768);
+    let peak = 0;
+    stage.click();
+    for (const wait of [350, 700]) {
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      for (const channel of probe.channels) {
+        channel.getFloatTimeDomainData(data);
+        for (const v of data) peak = Math.max(peak, Math.abs(v));
+      }
+    }
+    return peak;
+  });
+}
+
 const audioState = (page: Page) =>
   page.evaluate(
     () => (window as unknown as { audioProbe?: { ctx: AudioContext } }).audioProbe?.ctx.state,
@@ -221,19 +244,32 @@ test('the ambience plays each season near the design level, and stops when hidde
   await sound.click();
   await expect(sound).toHaveAttribute('aria-pressed', 'true');
   const levels: Record<string, Level> = {};
+  const presses: Record<string, number[]> = {};
   for (const season of ['spring', 'summer', 'autumn'] as const) {
     if (season !== 'spring') await page.locator(`#seasons [data-id="${season}"]`).click();
     // Past the 1.5 s fade in or the 2 s crossfade.
     await page.waitForTimeout(2500);
     levels[season] = await measure(page);
+    // The fold sound (rustle and knock), then the unfold rustle, over the ambience.
+    await waitIdle(page, 'tree');
+    const fold = await pressPeak(page);
+    await waitIdle(page, 'qr');
+    const unfold = await pressPeak(page);
+    await waitIdle(page, 'tree');
+    presses[season] = [fold, unfold];
   }
-  console.log(`ambience levels: ${JSON.stringify(levels)}`);
+  console.log(
+    `ambience levels: ${JSON.stringify(levels)}, press peaks: ${JSON.stringify(presses)}`,
+  );
   for (const level of Object.values(levels)) {
     expect(level.state).toBe('running');
     // About -30 dBFS (spring and summer stop near -34 to keep the peak); 5 s windows vary.
     expect(level.rmsDb).toBeGreaterThan(-42);
     expect(level.rmsDb).toBeLessThan(-26);
     expect(level.peak).toBeLessThanOrEqual(0.25);
+  }
+  for (const peaks of Object.values(presses)) {
+    for (const peak of peaks) expect(peak).toBeLessThanOrEqual(0.25);
   }
   expect(page.url()).toContain('&s=autumn&c=orange');
 

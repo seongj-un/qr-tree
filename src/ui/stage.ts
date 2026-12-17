@@ -1,6 +1,6 @@
 import type { Cells } from '../cells';
 import type { QrMatrix } from '../qr';
-import { placeOnDevicePixels } from '../scene/device-pixels';
+import { placeOnDevicePixels, type SnappedBox } from '../scene/device-pixels';
 import { drawFlatQr } from '../scene/flat2d';
 import { watchPixelRatio } from '../scene/pixel-ratio';
 import { QrTreeScene, type SceneState, type SceneStyle } from '../scene/scene';
@@ -46,6 +46,8 @@ export class Stage {
   private style: SceneStyle;
   private flat = false;
   private box = { deviceWidth: 1, deviceHeight: 1 };
+  /** The last device-pixel size the browser reported for the visible canvas. */
+  private measured: { key: string; width: number; height: number } | null = null;
 
   constructor(
     private readonly options: StageOptions,
@@ -83,7 +85,63 @@ export class Stage {
     });
     new ResizeObserver(() => this.layout()).observe(root);
     watchPixelRatio(() => this.layout());
+    this.observeDevicePixels();
     this.layout();
+  }
+
+  /**
+   * Ask the browser how many device pixels the canvas really covers. CSS lengths round
+   * to 1/64 px, so at ratios like 1.25 or 2.625 the computed size can be a hair short
+   * (791.99 for 792) and the browser stretches the buffer, mixing the module edges.
+   * Browsers without `device-pixel-content-box` keep the computed size.
+   */
+  private observeDevicePixels(): void {
+    const { flatCanvas, sceneCanvas } = this.options;
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const canvas = entry.target as HTMLCanvasElement;
+        const size = entry.devicePixelContentBoxSize?.[0];
+        if (canvas.hidden || !size) continue;
+        const key = this.layoutKey(canvas);
+        const next = { key, width: size.inlineSize, height: size.blockSize };
+        const last = this.measured;
+        if (last && last.key === key && last.width === next.width && last.height === next.height)
+          continue;
+        this.measured = next;
+        this.layout();
+      }
+    });
+    try {
+      for (const canvas of [flatCanvas, sceneCanvas]) {
+        observer.observe(canvas, { box: 'device-pixel-content-box' });
+      }
+    } catch {
+      observer.disconnect();
+    }
+  }
+
+  /** What the measured size belongs to: the canvas placement and the pixel ratio. */
+  private layoutKey(canvas: HTMLCanvasElement): string {
+    const { left, top, width, height } = canvas.style;
+    return `${left} ${top} ${width} ${height} ${window.devicePixelRatio}`;
+  }
+
+  /**
+   * The buffer size: the measured device pixels when they belong to this placement and
+   * differ only by the rounding (at most one pixel), else the computed size.
+   */
+  private bufferSize(box: SnappedBox): { deviceWidth: number; deviceHeight: number } {
+    const measured = this.measured;
+    const near = (a: number, b: number) => Math.abs(a - b) <= 1;
+    if (
+      measured &&
+      measured.key === this.layoutKey(this.options.flatCanvas) &&
+      near(measured.width, box.deviceWidth) &&
+      near(measured.height, box.deviceHeight)
+    ) {
+      return { deviceWidth: measured.width, deviceHeight: measured.height };
+    }
+    return box;
   }
 
   /** The tree can turn into the code: WebGL works and the stage is large enough. */
@@ -116,9 +174,10 @@ export class Stage {
   private layout(): void {
     const { root, sceneCanvas, rainCanvas, flatCanvas } = this.options;
     const dpr = window.devicePixelRatio || 1;
-    const box = placeOnDevicePixels(flatCanvas, root, dpr);
-    this.box = box;
+    const placed = placeOnDevicePixels(flatCanvas, root, dpr);
     for (const canvas of [sceneCanvas, rainCanvas]) canvas.style.cssText = flatCanvas.style.cssText;
+    const box = this.bufferSize(placed);
+    this.box = box;
 
     const small = Math.min(root.clientWidth, root.clientHeight) < SMALL_STAGE_PX;
     const flat = !this.scene || small;

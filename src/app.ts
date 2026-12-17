@@ -13,6 +13,7 @@ import { byId, el, prefersReducedMotion } from './ui/dom';
 import { icon } from './ui/icons';
 import { mountLinkField } from './ui/link-field';
 import { Pill } from './ui/pill';
+import { BRAND_BAND_PX, brandAbove } from './ui/brand-place';
 import { PILL_TEXT } from './ui/pill-state';
 import { mountRadioGroup, type RadioGroup } from './ui/radio-group';
 import { mountShareMenu, type ShareAction } from './ui/share-menu';
@@ -211,8 +212,27 @@ export function startApp(): void {
     onAction: (action) => void run(action),
   });
 
+  // The logo sits over the stage corner only where it stays clear of the code.
+  const brand = byId('brand', HTMLAnchorElement);
+  const placeBrand = (): void => {
+    const app = root.parentElement;
+    if (!app) return;
+    const stageBox = root.getBoundingClientRect();
+    const above = app.dataset['brand'] === 'above';
+    const next = brandAbove({
+      stageWidth: stageBox.width,
+      stageHeight: stageBox.height,
+      band: above ? BRAND_BAND_PX : 0,
+      brandRight: brand.getBoundingClientRect().right - stageBox.left,
+    });
+    const place = next ? 'above' : 'over';
+    if (app.dataset['brand'] !== place) app.dataset['brand'] = place;
+  };
+  new ResizeObserver(placeBrand).observe(root);
+  placeBrand();
+
   // The brand goes back to the default link and season.
-  byId('brand', HTMLAnchorElement).addEventListener('click', (event) => {
+  brand.addEventListener('click', (event) => {
     event.preventDefault();
     applyShare({ url: DEFAULT_LINK, season: 'spring', color: defaultColor('spring') });
   });

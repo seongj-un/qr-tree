@@ -1,9 +1,11 @@
 import { expect, test } from '@playwright/test';
+import { encodeQr } from '../src/qr';
 import { DEFAULT_LINK } from '../src/share';
 import { scanCase } from '../src/testing/scan-cases';
 import {
   capture,
   decode,
+  expectBrandClear,
   expectOnlyPalette,
   flatCanvas,
   linkInput,
@@ -126,6 +128,92 @@ test('the link field plants on Enter, and shows errors without touching the tree
   );
   await waitIdle(page, 'tree');
   expect(problems).toEqual([]);
+});
+
+test('Shift+Tab on an invalid link keeps the focus on the field', async ({ page }) => {
+  await openLink(page, scanCase('short').input);
+  const input = linkInput(page);
+  await input.fill('나무 심는 날');
+  await input.press('Shift+Tab');
+  await expect(pill(page)).toHaveText('링크 형식이 아니에요');
+  await expect(input).toBeFocused();
+  // Tab still moves on normally (the error stays until the text changes).
+  await input.press('Tab');
+  await expect(input).not.toBeFocused();
+  expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('BODY');
+});
+
+test('switching to another tab does not plant a half-typed link', async ({ page, context }) => {
+  // Playwright tells every page it has focus; turn that off so the tab switch blurs.
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+  await openLink(page, scanCase('short').input);
+  const input = linkInput(page);
+  await input.focus();
+  const before = await hash(page);
+  await input.fill('example.com/half');
+  await page.evaluate(() => {
+    const seen = window as unknown as { urlBlurs: number };
+    seen.urlBlurs = 0;
+    document.getElementById('url')?.addEventListener('blur', () => seen.urlBlurs++);
+  });
+  const other = await context.newPage();
+  await other.bringToFront();
+  const blurs = () => page.evaluate(() => (window as unknown as { urlBlurs: number }).urlBlurs);
+  // A windowed browser blurs the field and keeps it as the active element. A headless
+  // shell (CI) does not move the window focus at all; send it the same blur there.
+  await page.waitForTimeout(1000);
+  if ((await blurs()) === 0) {
+    test.info().annotations.push({ type: 'blur', description: 'synthetic window blur' });
+    await page.evaluate(() => {
+      const field = document.getElementById('url');
+      if (document.activeElement !== field) throw new Error('the field lost the focus');
+      field?.dispatchEvent(new FocusEvent('blur'));
+    });
+  }
+  expect(await blurs()).toBeGreaterThan(0);
+  await page.waitForTimeout(300);
+  expect(await hash(page)).toBe(before);
+  await expect(input).toHaveValue('example.com/half');
+  // Back on the page, leaving the field plants as usual.
+  await page.bringToFront();
+  await other.close();
+  await input.blur();
+  await expect.poll(() => hash(page)).toContain(encodeURIComponent('https://example.com/half'));
+});
+
+test('the logo stays off the code and its quiet zone at every window shape', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop-1440', 'the sizes are set here');
+  const link = scanCase('limit');
+  const encoded = encodeQr(link.expected);
+  if (!encoded.ok) throw new Error('limit link does not fit');
+  await openLink(page, link.input);
+  await turn(page);
+  await waitIdle(page, 'qr');
+  const sizes: [number, number, 'over' | 'above'][] = [
+    [1440, 900, 'over'],
+    [1280, 720, 'over'],
+    [1024, 768, 'over'],
+    [1024, 600, 'over'],
+    [900, 560, 'over'],
+    [700, 480, 'over'],
+    [600, 480, 'over'],
+    [768, 1024, 'above'],
+    [600, 800, 'above'],
+  ];
+  for (const [width, height, place] of sizes) {
+    await page.setViewportSize({ width, height });
+    await expect(page.locator('.app')).toHaveAttribute('data-brand', place);
+    // The scene redraws after the resize; take the capture once it shows the code again.
+    await expect(async () => {
+      const png = await capture(page);
+      expect(decode(png)).toBe(link.expected);
+      expectOnlyPalette(png);
+      await expectBrandClear(page, png, encoded.qr.size, `${width}x${height}`);
+    }).toPass({ timeout: 15_000 });
+  }
 });
 
 test('leaving the field plants a changed link; in the QR view it grows back to a tree', async ({

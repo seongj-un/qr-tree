@@ -1,6 +1,6 @@
 import type { Season } from '../theme/seasons';
 import { browserScheduler, dB, gain, Owner, type Random, type Scheduler } from './graph';
-import { createVoice, noiseBurst, seasonLevel, type Voice } from './voices';
+import { createVoice, effectLevel, noiseBurst, seasonLevel, type Voice } from './voices';
 
 /** From the design handoff ("배경음"). */
 export const AMBIENCE = {
@@ -13,7 +13,7 @@ export const AMBIENCE = {
   foldRustleS: 0.26,
   foldKnockAtS: 0.264,
   unfoldRustleS: 0.3,
-  /** Before the season trim. */
+  /** The design level, before EFFECT_TRIM_DB (voices.ts). */
   effectLevel: dB(-28),
 } as const;
 
@@ -142,12 +142,12 @@ export function createAmbience(options: AmbienceOptions): Ambience {
   };
   visibility.addEventListener('visibilitychange', onVisibility);
 
-  /** Effects play through the master at the design level times the season's trim. */
+  /** Effects play through the master at their own level, kept under the peak cap. */
   const effect = (
     build: (owner: Owner, output: AudioNode, t: number, level: number) => void,
   ): void => {
     if (!enabled || !visible() || !shell || !ctx) return;
-    build(shell.owner, shell.master, ctx.currentTime, AMBIENCE.effectLevel * seasonLevel(season));
+    build(shell.owner, shell.master, ctx.currentTime, effectLevel(season));
   };
 
   return {
