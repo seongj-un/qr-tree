@@ -25,6 +25,9 @@ test('the layout fits: design stage size, no overflow down to 320 px', async ({
 }, testInfo) => {
   const problems = watchProblems(page);
   await openLink(page, scanCase('short').input);
+  // The tree is grown in the module worker under the built page's CSP, not on the page's
+  // own thread (the fallback blocks it for hundreds of milliseconds).
+  await expect(stage(page)).toHaveAttribute('data-tree', 'worker');
   const box = await stage(page).boundingBox();
   const expected =
     testInfo.project.name === 'desktop-1440'
