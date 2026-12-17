@@ -1,0 +1,12 @@
+[
+  "fetch",
+  "XMLHttpRequest",
+  "WebSocket",
+  "WebSocketStream",
+  "EventSource",
+  "importScripts",
+  "caches",
+  "WebTransport",
+  "Worker",
+  "SharedWorker"
+]

@@ -30,8 +30,8 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
-      # The worker runs outside the page's CSP; keep network APIs out of it.
-      - run: bash scripts/check-worker-network.sh
+      # The worker runs outside the page's CSP; keep every way to the network out of it.
+      - run: node scripts/check-worker-network.mjs
 
   e2e:
     name: e2e scan (Chromium, SwiftShader)
