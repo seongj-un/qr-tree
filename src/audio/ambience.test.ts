@@ -48,6 +48,9 @@ function setup(season: Season = 'spring') {
   return { clock, visibility, contexts, ambience, ctx, master, buses };
 }
 
+/** Let queued suspend/resume calls land (the fake applies them in microtasks). */
+const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
 describe('ambience', () => {
   it('creates nothing and plays nothing until it is turned on', () => {
     const { ambience, contexts, clock } = setup();
@@ -60,36 +63,44 @@ describe('ambience', () => {
     expect(clock.active).toBe(0);
   });
 
-  it.each(SEASONS)('fades %s in over 1.5 s and never sets the master above 0.25', (season) => {
-    const { ambience, ctx, master, clock } = setup(season);
-    clock.advance(1000);
-    ambience.setEnabled(true);
-    expect(ctx().state).toBe('running');
-    expect(master().gain.last()).toEqual({
-      kind: 'linear',
-      value: AMBIENCE.masterGain,
-      time: 1 + AMBIENCE.fadeInS,
-    });
-    clock.advance(30_000);
-    expect(master().gain.max()).toBeLessThanOrEqual(0.25);
-    expect(ctx().live().length).toBeGreaterThan(3);
-  });
+  it.each(SEASONS)(
+    'fades %s in over 1.5 s and never sets the master above 0.25',
+    async (season) => {
+      const { ambience, ctx, master, clock } = setup(season);
+      clock.advance(1000);
+      ambience.setEnabled(true);
+      await settle();
+      expect(ctx().state).toBe('running');
+      expect(master().gain.last()).toEqual({
+        kind: 'linear',
+        value: AMBIENCE.masterGain,
+        time: 1 + AMBIENCE.fadeInS,
+      });
+      clock.advance(30_000);
+      expect(master().gain.max()).toBeLessThanOrEqual(0.25);
+      expect(ctx().live().length).toBeGreaterThan(3);
+    },
+  );
 
-  it.each(SEASONS)('fades %s out over 0.6 s, then leaves no nodes and no timers', (season) => {
-    const { ambience, ctx, master, clock } = setup(season);
-    ambience.setEnabled(true);
-    clock.advance(25_000);
-    expect(clock.active).toBeGreaterThan(0);
-    const gainNode = master();
-    ambience.setEnabled(false);
-    expect(gainNode.gain.last()).toEqual({ kind: 'linear', value: 0, time: 25.6 });
-    clock.advance(650);
-    expect(ctx().live()).toEqual([]);
-    expect(clock.active).toBe(0);
-    expect(ctx().state).toBe('suspended');
-    clock.advance(30_000);
-    expect(ctx().live()).toEqual([]);
-  });
+  it.each(SEASONS)(
+    'fades %s out over 0.6 s, then leaves no nodes and no timers',
+    async (season) => {
+      const { ambience, ctx, master, clock } = setup(season);
+      ambience.setEnabled(true);
+      clock.advance(25_000);
+      expect(clock.active).toBeGreaterThan(0);
+      const gainNode = master();
+      ambience.setEnabled(false);
+      expect(gainNode.gain.last()).toEqual({ kind: 'linear', value: 0, time: 25.6 });
+      clock.advance(650);
+      expect(ctx().live()).toEqual([]);
+      expect(clock.active).toBe(0);
+      await settle();
+      expect(ctx().state).toBe('suspended');
+      clock.advance(30_000);
+      expect(ctx().live()).toEqual([]);
+    },
+  );
 
   it('crossfades seasons over 2 s, then drops every node of the old season', () => {
     const { ambience, ctx, master, buses, clock } = setup('spring');
@@ -116,6 +127,22 @@ describe('ambience', () => {
     expect(buses()).toEqual([autumn]);
   });
 
+  it.each(['off', 'hidden'] as const)(
+    'turned %s during a season crossfade, leaves no nodes and no timers',
+    (how) => {
+      const { ambience, ctx, visibility, clock } = setup('spring');
+      ambience.setEnabled(true);
+      clock.advance(12_000);
+      ambience.setSeason('autumn');
+      clock.advance(500);
+      if (how === 'off') ambience.setEnabled(false);
+      else visibility.set('hidden');
+      clock.advance(650);
+      expect(ctx().live()).toEqual([]);
+      expect(clock.active).toBe(0);
+    },
+  );
+
   it('keeps one season after rapid changes', () => {
     const { ambience, buses, clock } = setup('spring');
     ambience.setEnabled(true);
@@ -129,30 +156,60 @@ describe('ambience', () => {
     expect(buses()).toHaveLength(1);
   });
 
-  it('stops while the tab is hidden and fades back in when it is shown', () => {
+  it('stops while the tab is hidden and fades back in when it is shown', async () => {
     const { ambience, ctx, master, visibility, clock } = setup('autumn');
     ambience.setEnabled(true);
     clock.advance(5000);
     visibility.set('hidden');
-    expect(ctx().state).toBe('suspended');
     expect(ctx().live()).toEqual([]);
     expect(clock.active).toBe(0);
+    await settle();
+    expect(ctx().state).toBe('suspended');
     clock.advance(60_000);
     expect(ctx().live()).toEqual([]);
     expect(clock.active).toBe(0);
     visibility.set('visible');
+    await settle();
     expect(ctx().state).toBe('running');
     expect(master().gain.last()).toMatchObject({ value: 0.25, time: 65 + AMBIENCE.fadeInS });
     expect(clock.active).toBeGreaterThan(0);
   });
 
-  it('does not start while hidden, and starts when shown if it was turned on', () => {
+  it('keeps playing when hidden and shown again before the suspend lands', async () => {
+    const { ambience, ctx, visibility, clock } = setup('summer');
+    ambience.setEnabled(true);
+    clock.advance(5000);
+    await settle();
+    visibility.set('hidden');
+    // The suspend is still on its way: state reads "running" here.
+    expect(ctx().state).toBe('running');
+    visibility.set('visible');
+    await settle();
+    expect(ctx().state).toBe('running');
+    expect(ctx().masters()).toHaveLength(1);
+  });
+
+  it('keeps playing when turned on again right after the fade-out ends', async () => {
+    const { ambience, ctx, clock } = setup('spring');
+    ambience.setEnabled(true);
+    clock.advance(5000);
+    await settle();
+    ambience.setEnabled(false);
+    clock.advance(650);
+    ambience.setEnabled(true);
+    await settle();
+    expect(ctx().state).toBe('running');
+    expect(ctx().masters()).toHaveLength(1);
+  });
+
+  it('does not start while hidden, and starts when shown if it was turned on', async () => {
     const { ambience, contexts, visibility, clock, ctx } = setup();
     visibility.set('hidden');
     ambience.setEnabled(true);
     expect(contexts).toEqual([]);
     visibility.set('visible');
     clock.advance(100);
+    await settle();
     expect(ctx().state).toBe('running');
   });
 

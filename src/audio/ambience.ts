@@ -76,8 +76,13 @@ export function createAmbience(options: AmbienceOptions): Ambience {
     teardownTimer = null;
   };
 
-  /** Drop every node and timer; suspend the context. */
+  /**
+   * Suspend the context and drop every node and timer. Suspend whatever `state` reads:
+   * it changes only after the browser handles the call, so a resume still on its way
+   * would read as "suspended" and leave the context running.
+   */
   const teardown = (): void => {
+    if (ctx && ctx.state !== 'closed') void ctx.suspend().catch(() => undefined);
     cancelTeardown();
     voice?.owner.release();
     voice = null;
@@ -85,7 +90,6 @@ export function createAmbience(options: AmbienceOptions): Ambience {
     leaving.clear();
     shell?.owner.release();
     shell = null;
-    if (ctx && ctx.state === 'running') void ctx.suspend().catch(() => undefined);
   };
 
   const start = (): void => {
@@ -97,7 +101,10 @@ export function createAmbience(options: AmbienceOptions): Ambience {
       voice = null;
     }
     ctx ??= newContext();
-    if (ctx.state !== 'running') void ctx.resume().catch(() => undefined);
+    // Always resume: right after a suspend (hidden and shown again, or turned on just
+    // after the fade-out) `state` still reads "running", and skipping the call would
+    // leave the sound stopped once that suspend lands. The later call wins.
+    void ctx.resume().catch(() => undefined);
     if (!shell) {
       const owner = new Owner(ctx, scheduler);
       const master = gain(owner, 0);
@@ -128,13 +135,9 @@ export function createAmbience(options: AmbienceOptions): Ambience {
 
   const onVisibility = (): void => {
     if (!enabled || disposed) return;
-    if (visible()) {
-      start();
-    } else {
-      // Freeze the sound right away, then drop the graph and its timers.
-      if (ctx && ctx.state === 'running') void ctx.suspend().catch(() => undefined);
-      teardown();
-    }
+    // Hidden: freeze the sound right away, then drop the graph and its timers.
+    if (visible()) start();
+    else teardown();
   };
   visibility.addEventListener('visibilitychange', onVisibility);
 
