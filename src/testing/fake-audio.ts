@@ -86,6 +86,14 @@ export class FakePanner extends FakeNode {
   }
 }
 
+export class FakeShaper extends FakeNode {
+  curve: Float32Array | null = null;
+  oversample: OverSampleType = 'none';
+  constructor(ctx: FakeAudioContext) {
+    super(ctx, 'shaper');
+  }
+}
+
 export class FakeSource extends FakeNode {
   startedAt: number | undefined;
   stoppedAt: number | undefined;
@@ -140,6 +148,9 @@ export class FakeAudioContext {
   }
   createBiquadFilter() {
     return new FakeFilter(this);
+  }
+  createWaveShaper() {
+    return new FakeShaper(this);
   }
   createStereoPanner() {
     return new FakePanner(this);
