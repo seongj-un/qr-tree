@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { encodeQr } from '../qr';
-import { generateTree } from './generate';
+import { scanCase } from '../testing/scan-cases';
+import { generateTree, treeScale } from './generate';
 import type { TreeModel } from './types';
 
 /**
- * Fixed trees for fixed links, taken from the first deploy (main 0177ad8). A shared
+ * Fixed trees for fixed links, taken from the deployed code (main 0177ad8; the
+ * long-200 entry from main 8ab0560, which has the same generator). A shared
  * link must show the same tree after every deploy; any change to generation that moves
  * a voxel or changes a kind, a rank or a shade changes these hashes. If a change is
  * intended, say so in the PR and update them.
@@ -29,7 +31,20 @@ const GOLDEN: readonly { url: string; qrSize: number; voxels: number; sha256: st
     voxels: 1620,
     sha256: '9549536fa343214885cb926ef1fc0b7d81b2bf331d8ddb95ead87bd412b361db',
   },
+  // QR 77: past the unit-1 range, so this one covers the scaled-voxel branch.
+  {
+    url: scanCase('long-200').expected,
+    qrSize: 77,
+    voxels: 1961,
+    sha256: '5a3c4fef77d66cfb250722d542704e996823b999506cffc5f90492e293853a4b',
+  },
 ];
+
+it('covers both voxel-size branches of generateTree', () => {
+  const units = GOLDEN.map((g) => treeScale(g.qrSize).unit);
+  expect(units.some((u) => u === 1)).toBe(true);
+  expect(units.some((u) => u > 1)).toBe(true);
+});
 
 function digest(tree: TreeModel): string {
   const hash = createHash('sha256');
