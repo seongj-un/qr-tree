@@ -1,22 +1,20 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { SCAN_CASES, scanCase } from '../src/testing/scan-cases';
 import { TRANSITION } from '../src/scene/transition';
 import {
   canvas,
   capture,
   decode,
+  expectOnlyPalette,
+  offPalette,
   openLink,
   scene,
-  strayShare,
   toggle,
   waitIdle,
   watchProblems,
 } from './helpers';
 
-/** Antialiased edges are blends of palette colors; anything beyond this is left on the cells. */
-const MAX_STRAY_IN_QR = 0.002;
-
-test.describe('flat QR mode decodes from the real WebGL canvas', () => {
+test.describe('flat QR mode decodes from the real WebGL canvas, in exact palette colors', () => {
   for (const c of SCAN_CASES) {
     test(`decodes ${c.name}`, async ({ page }, testInfo) => {
       const problems = watchProblems(page);
@@ -26,13 +24,13 @@ test.describe('flat QR mode decodes from the real WebGL canvas', () => {
 
       const png = await capture(page);
       const decoded = decode(png);
-      const stray = strayShare(png);
+      const { off, pixels } = offPalette(png);
       testInfo.annotations.push({
         type: 'scan',
-        description: JSON.stringify({ case: c.name, ok: decoded === c.expected, stray }),
+        description: JSON.stringify({ case: c.name, ok: decoded === c.expected, off, pixels }),
       });
       expect(decoded).toBe(c.expected);
-      expect(stray).toBeLessThan(MAX_STRAY_IN_QR);
+      expectOnlyPalette(png);
       expect(problems).toEqual([]);
     });
   }
@@ -45,9 +43,9 @@ test('still decodes after tree -> QR -> tree -> QR, by button and by tapping the
   const link = scanCase('query');
   await openLink(page, link.input);
 
-  const tree = await capture(page);
-  // The tree is on screen in tree mode: plenty of non-ground colors.
-  expect(strayShare(tree)).toBeGreaterThan(0.02);
+  // The tree and the lighting are on screen in tree mode: the same check must see them.
+  const tree = offPalette(await capture(page));
+  expect(tree.off / tree.pixels).toBeGreaterThan(0.02);
 
   await toggle(page).click();
   await waitIdle(page, 'qr');
@@ -64,7 +62,7 @@ test('still decodes after tree -> QR -> tree -> QR, by button and by tapping the
   await waitIdle(page, 'qr');
   const png = await capture(page);
   expect(decode(png)).toBe(link.expected);
-  expect(strayShare(png)).toBeLessThan(MAX_STRAY_IN_QR);
+  expectOnlyPalette(png);
   expect(problems).toEqual([]);
 });
 
@@ -81,29 +79,84 @@ test('a second press mid-transition turns back to the tree, then QR still decode
 
   await toggle(page).click();
   await waitIdle(page, 'qr');
+  const png = await capture(page);
+  expect(decode(png)).toBe(link.expected);
+  expectOnlyPalette(png);
+});
+
+test('a pixel ratio change alone redraws the flat QR at the new resolution', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop-1440', 'one viewport is enough');
+  const link = scanCase('query');
+  await openLink(page, link.input);
+  await toggle(page).click();
+  await waitIdle(page, 'qr');
+  const ratio = () =>
+    canvas(page).evaluate((c: HTMLCanvasElement) => c.width / Math.round(c.clientWidth));
+  expect(await ratio()).toBe(1);
+
+  // Same CSS size, new scale: what moving the window to a 2x monitor does.
+  const viewport = page.viewportSize();
+  if (!viewport) throw new Error('no viewport');
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setDeviceMetricsOverride', {
+    width: viewport.width,
+    height: viewport.height,
+    deviceScaleFactor: 2,
+    mobile: false,
+  });
+  await expect.poll(ratio, { timeout: 30_000 }).toBe(2);
+  await expect(scene(page)).toHaveAttribute('data-state', 'idle');
   expect(decode(await capture(page))).toBe(link.expected);
 });
 
-test('reduced motion switches without the animation', async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  const link = scanCase('short');
-  await openLink(page, link.input);
-  const elapsed = await page.evaluate(
+/**
+ * Press the mode button and count the animation frames drawn until the scene is idle.
+ * Counting frames, not milliseconds, keeps the check independent of how busy the
+ * machine is (a single software-rendered frame can take most of a second).
+ */
+async function framesForOneSwitch(page: Page): Promise<number> {
+  return page.evaluate(
     () =>
       new Promise<number>((resolve) => {
         const box = document.getElementById('scene');
         const button = document.getElementById('mode-toggle');
         if (!box || !button) throw new Error('missing scene');
-        const start = performance.now();
-        new MutationObserver(() => {
-          if (box.dataset['state'] === 'idle') resolve(performance.now() - start);
-        }).observe(box, { attributes: true });
+        const original = window.requestAnimationFrame.bind(window);
+        let frames = 0;
+        window.requestAnimationFrame = (callback) =>
+          original((time) => {
+            frames++;
+            callback(time);
+          });
+        const observer = new MutationObserver(() => {
+          if (box.dataset['state'] !== 'idle') return;
+          observer.disconnect();
+          window.requestAnimationFrame = original;
+          resolve(frames);
+        });
+        observer.observe(box, { attributes: true });
         button.click();
       }),
   );
-  expect(elapsed).toBeLessThan(TRANSITION.durationMs / 2);
+}
+
+test('reduced motion switches in one frame, without the animation', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const link = scanCase('short');
+  await openLink(page, link.input);
+  expect(await framesForOneSwitch(page)).toBe(1);
   await waitIdle(page, 'qr');
-  expect(decode(await capture(page))).toBe(link.expected);
+  const png = await capture(page);
+  expect(decode(png)).toBe(link.expected);
+  expectOnlyPalette(png);
+
+  // The same count sees the animation once motion is allowed again. Frame time is capped
+  // at 250 ms, so the run takes at least durationMs / 250 frames however slow they are.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  expect(await framesForOneSwitch(page)).toBeGreaterThanOrEqual(TRANSITION.durationMs / 250);
+  await waitIdle(page, 'tree');
 });
 
 test('a typed link replaces the code and the share hash; a bad one shows an error', async ({
@@ -128,7 +181,9 @@ test('a typed link replaces the code and the share hash; a bad one shows an erro
 
   await toggle(page).click();
   await waitIdle(page, 'qr');
-  expect(decode(await capture(page))).toBe('https://example.com/typed?x=1');
+  const png = await capture(page);
+  expect(decode(png)).toBe('https://example.com/typed?x=1');
+  expectOnlyPalette(png);
   expect(problems).toEqual([]);
 });
 

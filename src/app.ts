@@ -1,6 +1,7 @@
 import { normalizeLink, type LinkError } from './link';
 import { encodeQr, type QrMatrix } from './qr';
 import { drawFlatQr } from './scene/fallback2d';
+import { watchPixelRatio } from './scene/pixel-ratio';
 import { QrTreeScene, type SceneState } from './scene/scene';
 import type { Mode } from './scene/transition';
 import { parseShareHash, serializeShareHash } from './share';
@@ -84,6 +85,7 @@ export function startApp(): void {
       sceneBox.dataset['state'] = 'idle';
     };
     new ResizeObserver(() => drawFallback()).observe(canvas);
+    watchPixelRatio(() => drawFallback());
   }
 
   const show = (url: string): void => {
