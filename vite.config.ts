@@ -3,6 +3,8 @@ import { defineConfig, type Plugin } from 'vitest/config';
 /**
  * Content-Security-Policy for the built page. `connect-src 'none'` makes the
  * "the link never leaves the browser" rule enforced by the browser, not just by us.
+ * A same-origin worker does not inherit the document's meta CSP (and Pages sends no CSP
+ * header), so the tree worker is kept free of network APIs by scripts/check-worker-network.sh.
  * Build only: the dev server needs inline styles and a websocket for HMR.
  */
 const CSP = [

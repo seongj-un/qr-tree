@@ -166,8 +166,12 @@ export class Stage {
     if (this.flat) this.drawFlat();
   }
 
+  /**
+   * Turn the view; null when it cannot turn. While the shown link's tree is still being
+   * grown there is no tree to press, so presses (stage, pill, keyboard) are ignored.
+   */
   toggle(): Mode | null {
-    if (!this.canTurn || !this.scene) return null;
+    if (!this.canTurn || !this.scene || this.scene.growing) return null;
     return this.scene.toggle();
   }
 
