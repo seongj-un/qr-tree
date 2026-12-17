@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MOTION, stageEffects, Timeline } from './timeline';
+import { MOTION, stageEffects, Timeline, TREE_HIDDEN_AT } from './timeline';
 
 describe('Timeline', () => {
   it('uses the design durations', () => {
@@ -49,14 +49,21 @@ describe('Timeline', () => {
     expect([line.t, line.moving]).toEqual([1, false]);
   });
 
-  it('grows the tree in: 0.6 back to 0 in 450 ms', () => {
+  it('grows the tree in on its own: from hidden back to 0 in 450 ms', () => {
     const line = new Timeline();
-    line.intro();
-    expect([line.t, line.mode, line.moving]).toEqual([0.6, 'tree', true]);
+    line.growIn(TREE_HIDDEN_AT, MOTION.introMs);
+    expect([line.t, line.mode, line.moving]).toEqual([TREE_HIDDEN_AT, 'tree', true]);
     line.step(225);
-    expect(line.t).toBeCloseTo(0.3);
+    expect(line.t).toBeCloseTo(TREE_HIDDEN_AT / 2);
     line.step(226);
-    expect(line.t).toBe(0);
+    expect([line.t, line.moving]).toEqual([0, false]);
+  });
+
+  it('waits in place while the tree is grown', () => {
+    const line = new Timeline();
+    line.hold(0);
+    expect(line.step(1000)).toBe(false);
+    expect([line.t, line.mode]).toEqual([0, 'tree']);
   });
 });
 

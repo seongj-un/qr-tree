@@ -22,9 +22,8 @@ export const easeInOutCubic: Ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * 
 export const MOTION = {
   foldMs: PALETTE.motion.foldMs,
   unfoldMs: PALETTE.motion.unfoldMs,
+  /** The tree growing in when it arrives (its own t, from TREE_HIDDEN_AT back to 0). */
   introMs: PALETTE.motion.introMs,
-  /** The intro replays the second half of an unfold: leaves fill back in. */
-  introFrom: 0.6,
 } as const;
 
 /** Segments of t (design handoff table). */
@@ -82,11 +81,11 @@ export class Timeline {
     this.rate = 0;
   }
 
-  /** Grow the tree in: t from 0.6 back to 0 in introMs. */
-  intro(): void {
-    this.t = this.motion.introFrom;
+  /** Run from `from` back to 0 in `ms` (the tree growing in on its own once it arrives). */
+  growIn(from: number, ms: number): void {
+    this.t = from;
     this.goal = 0;
-    this.rate = this.motion.introFrom / this.motion.introMs;
+    this.rate = from / ms;
   }
 
   /** Advance by `dtMs`; returns whether it is still moving afterwards. */

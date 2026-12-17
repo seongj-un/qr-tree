@@ -34,6 +34,7 @@ import {
   seg,
   SEGMENTS,
   Timeline,
+  TREE_HIDDEN_AT,
   type Mode,
 } from './timeline';
 import { envelopePoints, TreeMesh } from './tree-mesh';
@@ -78,6 +79,11 @@ interface Content {
   tree: TreeMesh | null;
   /** Points that frame the tree view (slab corners, grass height, leaves or the envelope). */
   treePoints: Float32Array;
+  /**
+   * The envelope points the tree view was framed on while the tree was being grown; the
+   * frame moves from them to `treePoints` during the grow-in, then this is dropped.
+   */
+  waitPoints: Float32Array | null;
   /** Corners of the raised blocks, for the flat view while the camera turns. */
   flatPoints: Float32Array;
 }
@@ -119,7 +125,13 @@ export class QrTreeScene {
   private disposed = false;
   private readonly treeSource: TreeSource = createTreeSource();
   /** What to play once the tree arrives: grow in, unfold from the flat view, or nothing. */
-  private arrival: 'intro' | 'unfold' | 'none' = 'none';
+  private arrival: 'grow' | 'unfold' | 'none' = 'none';
+  /**
+   * The tree's own grow-in after it arrives: its t runs from TREE_HIDDEN_AT back to 0
+   * while the ground stays at rest (no blur, no vignette). The tree shows the larger of
+   * this and the scene's t, so a fold during the grow-in folds it from where it is.
+   */
+  private readonly grow = new Timeline();
   private treeVia: TreeVia | null = null;
 
   /** Throws when WebGL is unavailable; callers fall back to the 2D view. */
@@ -156,7 +168,7 @@ export class QrTreeScene {
   }
 
   get moving(): boolean {
-    return this.timeline.moving;
+    return this.timeline.moving || this.grow.moving;
   }
 
   /** The transition value now: 0 tree, 1 flat QR. */
@@ -180,11 +192,14 @@ export class QrTreeScene {
   }
 
   /**
-   * The tree is grown off the main thread; until it arrives the ground shows in the pose
-   * the change starts from (the intro pose, or the flat view), and the motion starts on
-   * arrival. Without motion the tree view shows at once and the tree appears when ready.
+   * The tree is grown off the main thread. Until it arrives the tree view shows the ground
+   * at rest (t = 0: grass and fallen leaves, no blur, no vignette) and the tree grows in
+   * when it comes; in the flat view the new code shows and the view unfolds when the tree
+   * comes. Without motion the tree view shows at once and the tree appears when ready.
+   * Presses on the stage are ignored meanwhile (Stage.toggle checks `growing`).
    */
   private awaitTree(still: boolean): void {
+    this.grow.hold(0);
     if (still) {
       this.timeline.set('tree', true);
       this.arrival = 'none';
@@ -192,8 +207,8 @@ export class QrTreeScene {
       this.timeline.hold(1);
       this.arrival = 'unfold';
     } else {
-      this.timeline.hold(MOTION.introFrom);
-      this.arrival = 'intro';
+      this.timeline.hold(0);
+      this.arrival = 'grow';
     }
     this.applyT();
     this.unsettle();
@@ -205,6 +220,7 @@ export class QrTreeScene {
     const tree = new TreeMesh(grown, leafOption(this.style.season, this.style.color).shades);
     content.tree = tree;
     this.treeVia = via;
+    content.waitPoints = content.treePoints;
     content.treePoints = new Float32Array([
       ...content.board.framePoints(GRASS_TOP),
       ...tree.framePoints(),
@@ -213,9 +229,13 @@ export class QrTreeScene {
     const arrival = this.arrival;
     this.arrival = 'none';
     if (!this.timeline.moving) {
-      if (arrival === 'intro' && this.timeline.t === MOTION.introFrom) this.timeline.intro();
-      else if (arrival === 'unfold' && this.timeline.t >= 1) this.timeline.set('tree');
+      if (arrival === 'grow' && this.timeline.t === 0) {
+        this.grow.growIn(TREE_HIDDEN_AT, MOTION.introMs);
+      } else if (arrival === 'unfold' && this.timeline.t >= 1) {
+        this.timeline.set('tree');
+      }
     }
+    if (!this.grow.moving) content.waitPoints = null;
     this.applyT();
     this.unsettle();
   }
@@ -317,9 +337,9 @@ export class QrTreeScene {
     if (!ctx) return null;
 
     const t = this.timeline.t;
-    this.setPartsT(0);
+    this.setPartsT(0, 0);
     this.renderer.setSize(side, side, false);
-    this.aim(0, side, side, false);
+    this.aim(0, side, side, false, false);
     this.renderer.render(this.scene, this.camera);
     ctx.drawImage(this.canvas, 0, 0);
     if (PALETTE.seasons[this.style.season].particles.kind === 'rain') {
@@ -376,6 +396,7 @@ export class QrTreeScene {
         ...board.framePoints(GRASS_TOP),
         ...envelopePoints(cells.size),
       ]),
+      waitPoints: null,
       flatPoints: new Float32Array(flatPoints),
     };
     this.fitLight(cells.size);
@@ -414,21 +435,25 @@ export class QrTreeScene {
     this.content = null;
   }
 
-  private setPartsT(t: number): void {
+  /** Place every part for transition value `t`; the tree may still be growing in. */
+  private setPartsT(t: number, treeT = Math.max(t, this.grow.t)): void {
     const content = this.content;
     if (!content) return;
     content.board.setT(t);
     content.grass.setT(t);
     content.fallen.setT(t);
-    content.tree?.setT(t);
+    content.tree?.setT(treeT);
   }
 
   private applyT(): void {
     this.setPartsT(this.timeline.t);
   }
 
-  /** Point the camera for transition value t on a `w` x `h` buffer. */
-  private aim(t: number, w: number, h: number, lift = true): void {
+  /**
+   * Point the camera for transition value t on a `w` x `h` buffer. While the tree grows
+   * in (`blend`), the tree view's frame moves from the envelope it waited on to the tree.
+   */
+  private aim(t: number, w: number, h: number, lift = true, blend = true): void {
     const content = this.content;
     if (!content) return;
     const turn = easeInOutCubic(seg(t, ...SEGMENTS.camera));
@@ -438,7 +463,11 @@ export class QrTreeScene {
     );
     const aspect = w / h;
     const n = content.cells.size;
-    const tree = treeFrame(extentOf(content.treePoints, q), aspect, C.tree.fill, lift);
+    let tree = treeFrame(extentOf(content.treePoints, q), aspect, C.tree.fill, lift);
+    if (blend && content.waitPoints && this.grow.moving) {
+      const from = treeFrame(extentOf(content.waitPoints, q), aspect, C.tree.fill, lift);
+      tree = lerpFrame(from, tree, easeInOutCubic(1 - this.grow.t / TREE_HIDDEN_AT));
+    }
     let frame: Frame;
     if (turn >= 1) {
       frame = flatFrameSnapped(n, viewQuietZone, w, h);
@@ -454,16 +483,18 @@ export class QrTreeScene {
     // Follow the clock on slow devices, but cap a long gap (a tab coming back) at a few frames.
     const dt = Math.min(250, Math.max(0, time - this.lastTime));
     this.lastTime = time;
-    if (this.timeline.moving) {
-      this.timeline.step(dt);
+    if (this.moving) {
+      if (this.timeline.moving) this.timeline.step(dt);
+      if (this.grow.moving) this.grow.step(dt);
       this.applyT();
     }
     if (!this.timeline.moving) this.applyPending();
     this.draw();
-    if (this.timeline.moving) {
+    if (this.moving) {
       this.frame = requestAnimationFrame(this.tick);
       return;
     }
+    if (this.content) this.content.waitPoints = null;
     this.updateRain();
     // Not idle while the tree grows: its arrival starts the motion and settles again.
     if (!this.settling || this.growing) return;
