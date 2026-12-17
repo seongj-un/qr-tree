@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <!-- No icon yet; an empty one stops the browser from requesting /favicon.ico. -->
+    <link rel="icon" href="data:," />
+    <title>QR 나무</title>
+  </head>
+  <body>
+    <main class="app">
+      <h1 class="app-title">QR 나무</h1>
+      <form id="link-form" class="link-form" novalidate>
+        <label for="link-input">링크</label>
+        <input
+          id="link-input"
+          name="link"
+          type="text"
+          inputmode="url"
+          autocomplete="url"
+          autocapitalize="none"
+          spellcheck="false"
+          aria-describedby="link-error"
+        />
+        <button type="submit">만들기</button>
+        <p id="link-error" class="link-error" role="alert"></p>
+      </form>
+      <div id="scene" class="scene" data-mode="tree" data-state="loading">
+        <canvas id="scene-canvas" class="scene-canvas" role="img" aria-label="QR 나무"></canvas>
+      </div>
+      <div class="scene-controls">
+        <button id="mode-toggle" type="button" disabled>QR 코드로 보기</button>
+        <output id="scene-status" class="scene-status"></output>
+      </div>
+      <p id="fallback-note" class="fallback-note" hidden>
+        이 브라우저에서는 3D 화면을 쓸 수 없어서 QR 코드만 보여 드려요.
+      </p>
+      <noscript>JavaScript를 켜야 볼 수 있어요.</noscript>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

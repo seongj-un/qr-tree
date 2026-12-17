@@ -1,0 +1,80 @@
+/* Bare layout only: the visual design comes later (Apollo-Jun). */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  font-family: system-ui, sans-serif;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100dvh;
+  padding: 8px;
+}
+
+.app-title {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.link-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.link-form input {
+  flex: 1 1 200px;
+  min-width: 0;
+  font: inherit;
+  padding: 6px 8px;
+}
+
+.link-form button,
+.scene-controls button {
+  font: inherit;
+  padding: 6px 12px;
+}
+
+.link-error {
+  flex-basis: 100%;
+  margin: 0;
+  min-height: 1.25em;
+}
+
+.scene {
+  flex: 1 1 auto;
+  min-height: 280px;
+  position: relative;
+}
+
+.scene-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+
+.scene-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.fallback-note {
+  margin: 0;
+}
