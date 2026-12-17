@@ -469,6 +469,11 @@ p.pill {
     0 14px 32px rgba(42, 35, 29, 0.14);
 }
 
+/* The menu box takes focus only as a fallback for a press inside it; its items show focus. */
+.menu:focus {
+  outline: none;
+}
+
 .menu button {
   display: flex;
   align-items: center;

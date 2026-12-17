@@ -29,7 +29,9 @@ export interface ShareMenu {
 
 /**
  * The save and share menu (design handoff, "메뉴"). Up and down arrows move, Enter runs
- * the item, Esc or a click outside closes it and gives focus back to the button.
+ * the item, Esc or a click outside closes it and gives focus back to the button. A press
+ * inside the menu that is not on an enabled item (the padding, the separator, a disabled
+ * item) leaves the focus where it was, and Esc closes the menu wherever the focus is.
  */
 export function mountShareMenu(options: ShareMenuOptions): ShareMenu {
   const { button, host } = options;
@@ -58,7 +60,27 @@ export function mountShareMenu(options: ShareMenuOptions): ShareMenu {
     menu = null;
     button.setAttribute('aria-expanded', 'false');
     document.removeEventListener('pointerdown', onOutside, true);
+    document.removeEventListener('keydown', onEscape);
     if (focusButton) button.focus({ preventScroll: true });
+  };
+
+  /** Esc closes the open menu wherever the focus is (also on the page body). */
+  const onEscape = (event: KeyboardEvent): void => {
+    if (event.key !== 'Escape' || !menu || event.defaultPrevented) return;
+    event.preventDefault();
+    close(true);
+  };
+
+  /**
+   * A press inside the menu off its enabled items would move the focus out of it (to the
+   * page body): keep it on the item that has it. The menu itself also takes focus
+   * (tabindex -1), for a press whose default cannot be stopped.
+   */
+  const onInsidePress = (event: Event): void => {
+    const target = event.target;
+    const onItem =
+      target instanceof Element && target.closest('[role="menuitem"]:not(:disabled)') !== null;
+    if (!onItem) event.preventDefault();
   };
 
   /** Drop the click that ends the press which closed the menu (and only that one). */
@@ -104,13 +126,18 @@ export function mountShareMenu(options: ShareMenuOptions): ShareMenu {
     scene.disabled = !options.canSaveScene();
     menu = el(
       'div',
-      { className: 'menu', attrs: { role: 'menu', id: 'share-menu', 'aria-label': '저장과 공유' } },
+      {
+        className: 'menu',
+        attrs: { role: 'menu', id: 'share-menu', 'aria-label': '저장과 공유', tabindex: '-1' },
+      },
       item('save-qr', 'qr', 'QR 이미지 저장'),
       scene,
       el('hr', { attrs: { role: 'separator' } }),
       item('copy-link', 'link', '공유 링크 복사'),
     );
     menu.addEventListener('keydown', onMenuKey);
+    menu.addEventListener('pointerdown', onInsidePress);
+    menu.addEventListener('mousedown', onInsidePress);
     menu.addEventListener('focusout', (event) => {
       // Tab out of the menu closes it; focus goes where Tab sent it.
       const to = event.relatedTarget;
@@ -120,16 +147,12 @@ export function mountShareMenu(options: ShareMenuOptions): ShareMenu {
     host.append(menu);
     button.setAttribute('aria-expanded', 'true');
     document.addEventListener('pointerdown', onOutside, true);
+    document.addEventListener('keydown', onEscape);
     const items = enabledItems();
     (focus === 'first' ? items[0] : items[items.length - 1])?.focus();
   };
 
   const onMenuKey = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      close(true);
-      return;
-    }
     const items = enabledItems();
     const index = items.findIndex((node) => node === document.activeElement);
     const target = moveIndex(Math.max(0, index), event.key, items.length, 'vertical');
@@ -149,9 +172,6 @@ export function mountShareMenu(options: ShareMenuOptions): ShareMenu {
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       open(event.key === 'ArrowDown' ? 'first' : 'last');
-    } else if (event.key === 'Escape' && menu) {
-      event.preventDefault();
-      close(true);
     }
   });
 

@@ -193,6 +193,10 @@ test('the scene image waits for the tree: its menu item is off until the tree co
   // Pressing the disabled item does nothing: the menu stays and no image is made.
   await sceneItem.click({ force: true });
   await expect(page.locator('#share-menu')).toHaveCount(1);
+  // Nor does it drop the focus out of the menu (issue #13).
+  const focusInMenu = () =>
+    page.evaluate(() => document.getElementById('share-menu')?.contains(document.activeElement));
+  expect(await focusInMenu()).toBe(true);
   expect(worker.released()).toBe(false);
 
   // The tree arrives while the menu is open: the item turns on and saves.
