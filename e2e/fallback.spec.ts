@@ -2,49 +2,67 @@ import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import { PNG } from 'pngjs';
 import { scanCase } from '../src/testing/scan-cases';
-import { capture, decode, expectOnlyPalette, toggle, waitIdle, watchProblems } from './helpers';
+import {
+  capture,
+  decode,
+  expectOnlyPalette,
+  flatCanvas,
+  linkInput,
+  pill,
+  stage,
+  watchProblems,
+} from './helpers';
 
-test('without WebGL the flat QR is drawn in 2D, decodes and follows a new link', async ({
+/** three.js logs why it could not create the context; that is the case under test. */
+const unexpected = (problems: string[]) =>
+  problems.filter((p) => !p.includes('THREE.WebGLRenderer'));
+
+test('without WebGL the upright 2D code shows, decodes and follows a new link', async ({
   page,
 }) => {
   const problems = watchProblems(page);
   const link = scanCase('query');
-  await page.goto(`./#u=${encodeURIComponent(link.input)}`);
-  await waitIdle(page, 'qr');
-  await expect(page.locator('#fallback-note')).toBeVisible();
-  await expect(toggle(page)).toBeHidden();
-  const png = await capture(page);
-  expect(decode(png)).toBe(link.expected);
-  expectOnlyPalette(png);
+  await page.goto(`./#u=${encodeURIComponent(link.input)}&s=summer&c=teal`);
+  await expect(stage(page)).toHaveAttribute('data-view', 'flat2d');
+  await expect(stage(page)).toHaveAttribute('data-state', 'idle');
+  await expect(pill(page)).toHaveText('이 브라우저에서는 QR 코드만 보여요');
+  await expect(stage(page)).not.toHaveAttribute('role', 'button');
+  await expect(page.locator('#scene-canvas')).toHaveCount(0);
 
-  const input = page.locator('#link-input');
-  await input.fill('example.com/fallback');
-  await input.press('Enter');
+  const png = await capture(page, flatCanvas(page));
+  expect(decode(png)).toBe(link.expected);
+  expectOnlyPalette(png, 'summer', 'teal');
+
+  await linkInput(page).fill('example.com/fallback');
+  await linkInput(page).press('Enter');
   await expect(async () => {
-    expect(decode(await capture(page))).toBe('https://example.com/fallback');
+    expect(decode(await capture(page, flatCanvas(page)))).toBe('https://example.com/fallback');
   }).toPass();
-  // three.js logs why it could not create the context; that is the case under test.
-  expect(problems.filter((p) => !p.includes('THREE.WebGLRenderer'))).toEqual([]);
+
+  // A new color redraws the 2D code in its tones.
+  await page.locator('#dots [data-id="olive"]').click();
+  await expect(async () => {
+    expectOnlyPalette(await capture(page, flatCanvas(page)), 'summer', 'olive');
+  }).toPass();
+  expect(unexpected(problems)).toEqual([]);
 });
 
-test('without WebGL the QR image still saves, and the scene image says why it cannot', async ({
-  page,
-}) => {
+test('without WebGL the QR image still saves, and the scene item is disabled', async ({ page }) => {
+  const problems = watchProblems(page);
   const link = scanCase('short');
   await page.goto(`./#u=${encodeURIComponent(link.input)}`);
-  await waitIdle(page, 'qr');
-  const status = page.locator('#tool-status');
+  await expect(stage(page)).toHaveAttribute('data-view', 'flat2d');
 
-  await page.locator('#save-scene').click();
-  await expect(status).toHaveText(
-    '이 브라우저에서는 3D 화면을 쓸 수 없어서 장면 이미지를 만들 수 없어요.',
-  );
-
+  await page.locator('#share').click();
+  await expect(page.locator('#share-menu [data-action="save-scene"]')).toBeDisabled();
   const [file] = await Promise.all([
     page.waitForEvent('download'),
-    page.locator('#save-qr').click(),
+    page.locator('#share-menu [data-action="save-qr"]').click(),
   ]);
   const png = PNG.sync.read(await readFile(await file.path()));
   expect(decode(png)).toBe(link.expected);
-  await expect(status).toHaveText('QR 이미지를 내려받았어요.');
+  await expect(pill(page)).toHaveText('QR 이미지를 저장했어요');
+  // After the message the info comes back: there is still only the code to show.
+  await expect(pill(page)).toHaveText('이 브라우저에서는 QR 코드만 보여요', { timeout: 10_000 });
+  expect(unexpected(problems)).toEqual([]);
 });

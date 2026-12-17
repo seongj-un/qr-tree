@@ -2,13 +2,15 @@ import { expect, type Page } from '@playwright/test';
 import jsQR from 'jsqr';
 import { PNG } from 'pngjs';
 import { checkPalette, type PaletteReport } from '../src/testing/palette-check';
-import { flatScreenColors, type Season } from '../src/theme/palette';
+import { flatScreenColors, PALETTE, type Hex, type Season } from '../src/theme/palette';
 
-export const scene = (page: Page) => page.locator('#scene');
-export const toggle = (page: Page) => page.locator('#mode-toggle');
+export const stage = (page: Page) => page.locator('#stage');
 export const canvas = (page: Page) => page.locator('#scene-canvas');
+export const flatCanvas = (page: Page) => page.locator('#flat-canvas');
+export const pill = (page: Page) => page.locator('#pill-slot > *');
+export const linkInput = (page: Page) => page.locator('#url');
 
-/** Collect console errors, page errors and CSP violations for the whole test. */
+/** Collect console errors, page errors, CSP violations and outside requests for the whole test. */
 export function watchProblems(page: Page): string[] {
   const problems: string[] = [];
   page.on('console', (message) => {
@@ -22,7 +24,7 @@ export function watchProblems(page: Page): string[] {
   return problems;
 }
 
-/** Open the app with `link` in the share hash; `extraHash` adds keys (`&s=autumn`). */
+/** Open the app with `link` in the share hash; `extraHash` adds keys (`&s=autumn&c=red`). */
 export async function openLink(page: Page, link: string, extraHash = ''): Promise<void> {
   await page.addInitScript(() => {
     document.addEventListener('securitypolicyviolation', (event) => {
@@ -34,18 +36,24 @@ export async function openLink(page: Page, link: string, extraHash = ''): Promis
 }
 
 /**
- * SwiftShader draws in software: a version 40 code (34k ground blocks) takes seconds
- * per frame, so allow far more than the 1.6 s transition.
+ * SwiftShader draws in software: a version 10 code with its grass takes a while per
+ * frame on a busy runner, so allow far more than the 400 ms transition.
  */
 const IDLE_TIMEOUT = 90_000;
 
 export async function waitIdle(page: Page, mode: 'tree' | 'qr'): Promise<void> {
-  await expect(scene(page)).toHaveAttribute('data-mode', mode);
-  await expect(scene(page)).toHaveAttribute('data-state', 'idle', { timeout: IDLE_TIMEOUT });
+  await expect(stage(page)).toHaveAttribute('data-mode', mode);
+  await expect(stage(page)).toHaveAttribute('data-state', 'idle', { timeout: IDLE_TIMEOUT });
 }
 
-export async function capture(page: Page): Promise<PNG> {
-  return PNG.sync.read(await canvas(page).screenshot());
+/** Turn the view with the stage itself (a click, or a tap on touch screens). */
+export async function turn(page: Page, touch = false): Promise<void> {
+  if (touch) await stage(page).tap();
+  else await stage(page).click();
+}
+
+export async function capture(page: Page, which = canvas(page)): Promise<PNG> {
+  return PNG.sync.read(await which.screenshot());
 }
 
 /** Decode the QR code in a captured image. Inverted codes do not count. */
@@ -56,7 +64,8 @@ export function decode(png: PNG): string | null {
 
 /**
  * Pixels of a capture that are not exactly a flat QR color of one season and color
- * (see checkPalette). In QR mode this must be 0.
+ * (see checkPalette): light modules, the six dark tones, and the page background
+ * around the code. In QR mode this must be 0.
  */
 export function offPalette(png: PNG, season: Season = 'spring', color = 'cherry'): PaletteReport {
   return checkPalette(png.data, flatScreenColors(season, color));
@@ -66,4 +75,13 @@ export function offPalette(png: PNG, season: Season = 'spring', color = 'cherry'
 export function expectOnlyPalette(png: PNG, season: Season = 'spring', color = 'cherry'): void {
   const report = offPalette(png, season, color);
   expect(report.off, `off-palette pixels: ${report.samples.join(', ')}`).toBe(0);
+}
+
+export const PAGE_BACKGROUND: Hex = PALETTE.scene.background;
+
+/** Horizontal overflow of the page: scrollWidth past clientWidth, in CSS px. */
+export async function overflowX(page: Page): Promise<number> {
+  return page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
 }
