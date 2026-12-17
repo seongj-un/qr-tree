@@ -43,8 +43,25 @@ body {
   padding: 6px 8px;
 }
 
+.check-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* A fixed line height: with `normal`, a taller fallback font for Korean text grows the
+   line when a message arrives, and the scene above it shrinks. */
+.tool-status {
+  flex-basis: 100%;
+  line-height: 1.5;
+  min-height: 1.5em;
+}
+
 .link-form button,
-.scene-controls button {
+.scene-controls button,
+.check-tools button,
+.check-tools select {
   font: inherit;
   padding: 6px 12px;
 }

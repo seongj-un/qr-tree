@@ -151,6 +151,42 @@ export class QrTreeScene {
     this.invalidate();
   }
 
+  /**
+   * Draw the standing tree once into a square image of `size` px (smaller if the GPU
+   * cannot draw that large), whatever the screen shows now. The frame is drawn on the
+   * page's own canvas, copied, and the screen frame is drawn again in the same task,
+   * so the browser never shows the export frame. Returns null without a tree or with
+   * a lost WebGL context.
+   */
+  renderTreeImage(size: number): HTMLCanvasElement | null {
+    const gl = this.renderer.getContext();
+    if (!this.ground || !this.tree || gl.isContextLost()) return null;
+    const limit = Math.min(
+      gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) as number,
+      ...(gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array),
+    );
+    const side = Math.max(1, Math.min(Math.round(size), limit));
+    const view = this.treeViewFor(1);
+    const out = document.createElement('canvas');
+    out.width = side;
+    out.height = side;
+    const ctx = out.getContext('2d');
+    if (!view || !ctx) return null;
+
+    this.renderer.setPixelRatio(1);
+    this.renderer.setSize(side, side, false);
+    this.tree.setFold(0);
+    this.ground.material.flat = 0;
+    applyView(this.camera, view, 1, this.cameraDistance());
+    this.renderer.render(this.scene, this.camera);
+    ctx.drawImage(this.canvas, 0, 0);
+
+    // Back to the screen: force a resize to the canvas's own size and redraw now.
+    this.sizeKey = '';
+    this.draw();
+    return out;
+  }
+
   dispose(): void {
     this.disposed = true;
     cancelAnimationFrame(this.frame);
@@ -234,20 +270,20 @@ export class QrTreeScene {
     return (extent + top) * 2;
   }
 
-  private updateViews(): void {
-    if (!this.ground || !this.tree) return;
+  /** Frame the ground and the standing tree from the tree angle. */
+  private treeViewFor(aspect: number): View | null {
+    if (!this.ground || !this.tree) return null;
     const half = this.ground.extent / 2;
-    const aspect = this.aspect();
     const groundBox = new Box3(
       new Vector3(-half, 0, -half),
       new Vector3(half, this.ground.top, half),
     );
-    this.treeView = fitBox(
-      [groundBox, this.tree.bounds()],
-      treeOrientation(),
-      aspect,
-      VIEW.treeMargin,
-    );
+    return fitBox([groundBox, this.tree.bounds()], treeOrientation(), aspect, VIEW.treeMargin);
+  }
+
+  private updateViews(): void {
+    if (!this.ground || !this.tree) return;
+    this.treeView = this.treeViewFor(this.aspect());
     const size = this.renderer.getDrawingBufferSize(this.bufferSize);
     this.qrView = topViewSnapped(
       this.ground.extent,

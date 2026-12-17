@@ -1,0 +1,229 @@
+import type { Season } from '../theme/seasons';
+import { browserScheduler, dB, gain, Owner, type Random, type Scheduler } from './graph';
+import { createVoice, noiseBurst, type Voice } from './voices';
+
+/** From the design handoff ("배경음"). */
+export const AMBIENCE = {
+  /** Master gain when on; never more (about -28 LUFS). */
+  masterGain: 0.25,
+  fadeInS: 1.5,
+  fadeOutS: 0.6,
+  crossfadeS: 2,
+  /** Fold and unfold sounds. */
+  foldRustleS: 0.3,
+  foldKnockAtS: 0.475,
+  unfoldRustleS: 0.4,
+  effectLevel: dB(-28),
+} as const;
+
+export interface Ambience {
+  /** Turn the sound on or off. Call it from a click or key handler: browsers only start
+   * audio after a user gesture. */
+  setEnabled(on: boolean): void;
+  setSeason(season: Season): void;
+  /** One-shot sounds for the tree <-> QR transition; silent while off. */
+  playFold(): void;
+  playUnfold(): void;
+  readonly enabled: boolean;
+  dispose(): void;
+}
+
+export interface AmbienceOptions {
+  season: Season;
+  createContext?: () => AudioContext;
+  scheduler?: Scheduler;
+  random?: Random;
+  /** Where visibility comes from; the ambience stops while it is hidden. */
+  visibility?: Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'>;
+}
+
+/**
+ * Background sound, made with Web Audio (no sound files). Off by default; nothing is
+ * created until the first `setEnabled(true)`. While off or hidden, no nodes and no
+ * timers are left: the graph is torn down and the context suspended.
+ */
+export function createAmbience(options: AmbienceOptions): Ambience {
+  const scheduler = options.scheduler ?? browserScheduler;
+  const random = options.random ?? Math.random;
+  const visibility = options.visibility ?? document;
+  const newContext = options.createContext ?? (() => new AudioContext());
+
+  let ctx: AudioContext | null = null;
+  let enabled = false;
+  let season = options.season;
+  let disposed = false;
+  /** Master gain and the effects that play through it. */
+  let shell: { master: GainNode; owner: Owner } | null = null;
+  let voice: Voice | null = null;
+  /** Voices fading out after a season change, released when their fade ends. */
+  const leaving = new Set<Voice>();
+  /** Pending teardown after a fade-out. */
+  let teardownTimer: number | null = null;
+
+  const visible = (): boolean => visibility.visibilityState !== 'hidden';
+  const now = (): number => ctx?.currentTime ?? 0;
+
+  const rampTo = (param: AudioParam, value: number, seconds: number): void => {
+    const t = now();
+    param.cancelScheduledValues(t);
+    param.setValueAtTime(param.value, t);
+    param.linearRampToValueAtTime(value, t + seconds);
+  };
+
+  const cancelTeardown = (): void => {
+    if (teardownTimer === null) return;
+    scheduler.clearTimeout(teardownTimer);
+    teardownTimer = null;
+  };
+
+  /** Drop every node and timer; suspend the context. */
+  const teardown = (): void => {
+    cancelTeardown();
+    voice?.owner.release();
+    voice = null;
+    for (const old of leaving) old.owner.release();
+    leaving.clear();
+    shell?.owner.release();
+    shell = null;
+    if (ctx && ctx.state === 'running') void ctx.suspend().catch(() => undefined);
+  };
+
+  const start = (): void => {
+    if (teardownTimer !== null) {
+      // Turned on again during the fade-out: that voice stopped its timers, so give
+      // it a fresh one; the master gain rises again from where it is.
+      cancelTeardown();
+      voice?.owner.release();
+      voice = null;
+    }
+    ctx ??= newContext();
+    if (ctx.state !== 'running') void ctx.resume().catch(() => undefined);
+    if (!shell) {
+      const owner = new Owner(ctx, scheduler);
+      const master = gain(owner, 0);
+      master.connect(ctx.destination);
+      shell = { master, owner };
+    }
+    if (!voice) {
+      voice = createVoice(ctx, season, shell.master, scheduler, random);
+      voice.bus.gain.value = 1;
+    }
+    rampTo(shell.master.gain, AMBIENCE.masterGain, AMBIENCE.fadeInS);
+  };
+
+  const fadeOutThenTeardown = (): void => {
+    if (!shell) return;
+    // No new birds or drops during the fade.
+    voice?.owner.stopTimers();
+    rampTo(shell.master.gain, 0, AMBIENCE.fadeOutS);
+    cancelTeardown();
+    teardownTimer = scheduler.setTimeout(
+      () => {
+        teardownTimer = null;
+        teardown();
+      },
+      AMBIENCE.fadeOutS * 1000 + 50,
+    );
+  };
+
+  const onVisibility = (): void => {
+    if (!enabled || disposed) return;
+    if (visible()) {
+      start();
+    } else {
+      // Freeze the sound right away, then drop the graph and its timers.
+      if (ctx && ctx.state === 'running') void ctx.suspend().catch(() => undefined);
+      teardown();
+    }
+  };
+  visibility.addEventListener('visibilitychange', onVisibility);
+
+  const effect = (build: (owner: Owner, output: AudioNode, t: number) => void): void => {
+    if (!enabled || !visible() || !shell || !ctx) return;
+    build(shell.owner, shell.master, ctx.currentTime);
+  };
+
+  return {
+    get enabled() {
+      return enabled;
+    },
+
+    setEnabled(on) {
+      if (disposed || on === enabled) return;
+      enabled = on;
+      if (!on) fadeOutThenTeardown();
+      else if (visible()) start();
+    },
+
+    setSeason(next) {
+      if (disposed || next === season) return;
+      season = next;
+      // Off, fading out or hidden: the next start builds this season.
+      if (!enabled || teardownTimer !== null || !ctx || !shell || !voice) return;
+      const old = voice;
+      old.owner.stopTimers();
+      rampTo(old.bus.gain, 0, AMBIENCE.crossfadeS);
+      leaving.add(old);
+      // A timer owned by the shell, so a teardown in between releases it too.
+      shell.owner.after(AMBIENCE.crossfadeS * 1000 + 50, () => {
+        old.owner.release();
+        leaving.delete(old);
+      });
+      voice = createVoice(ctx, season, shell.master, scheduler, random);
+      rampTo(voice.bus.gain, 1, AMBIENCE.crossfadeS);
+    },
+
+    playFold() {
+      effect((owner, output, t) => {
+        noiseBurst(owner, output, random, {
+          at: t,
+          length: AMBIENCE.foldRustleS,
+          attack: 0.03,
+          level: AMBIENCE.effectLevel,
+          band: [3000, 0.9],
+          slideTo: 700,
+          pan: 0,
+        });
+        knock(owner, output, t + AMBIENCE.foldKnockAtS);
+      });
+    },
+
+    playUnfold() {
+      effect((owner, output, t) => {
+        noiseBurst(owner, output, random, {
+          at: t,
+          length: AMBIENCE.unfoldRustleS,
+          attack: 0.05,
+          level: AMBIENCE.effectLevel,
+          band: [700, 0.9],
+          slideTo: 3000,
+          pan: 0,
+        });
+      });
+    },
+
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      enabled = false;
+      visibility.removeEventListener('visibilitychange', onVisibility);
+      teardown();
+      if (ctx) void ctx.close().catch(() => undefined);
+      ctx = null;
+    },
+  };
+}
+
+/** A soft 120 Hz knock, 60 ms. */
+function knock(owner: Owner, output: AudioNode, at: number): void {
+  const tone = owner.source(owner.ctx.createOscillator());
+  tone.frequency.value = 120;
+  const env = gain(owner, 0);
+  env.gain.setValueAtTime(0, at);
+  env.gain.linearRampToValueAtTime(AMBIENCE.effectLevel, at + 0.008);
+  env.gain.linearRampToValueAtTime(0, at + 0.06);
+  tone.connect(env).connect(output);
+  tone.start(at);
+  tone.stop(at + 0.08);
+  owner.freeOnEnd(tone, [env]);
+}

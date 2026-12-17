@@ -22,13 +22,14 @@ export function watchProblems(page: Page): string[] {
   return problems;
 }
 
-export async function openLink(page: Page, link: string): Promise<void> {
+/** Open the app with `link` in the share hash; `extraHash` adds keys (`&s=autumn`). */
+export async function openLink(page: Page, link: string, extraHash = ''): Promise<void> {
   await page.addInitScript(() => {
     document.addEventListener('securitypolicyviolation', (event) => {
       console.error(`csp: ${event.violatedDirective} ${event.blockedURI}`);
     });
   });
-  await page.goto(`./#u=${encodeURIComponent(link)}`);
+  await page.goto(`./#u=${encodeURIComponent(link)}${extraHash}`);
   await waitIdle(page, 'tree');
 }
 

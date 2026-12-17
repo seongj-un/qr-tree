@@ -4,8 +4,10 @@ import { drawFlatQr } from './scene/fallback2d';
 import { watchPixelRatio } from './scene/pixel-ratio';
 import { QrTreeScene, type SceneState } from './scene/scene';
 import type { Mode } from './scene/transition';
-import { parseShareHash, serializeShareHash } from './share';
+import { mountCheckTools } from './check-tools';
+import { parseShareHash, replaceShareHash, type ShareState } from './share';
 import { getPalette } from './theme/palette';
+import { defaultColor } from './theme/seasons';
 
 const ERROR_TEXT: Record<LinkError, string> = {
   empty: '링크를 입력해 주세요.',
@@ -36,6 +38,7 @@ export function startApp(): void {
   const fallbackNote = byId('fallback-note', HTMLElement);
   const palette = getPalette();
 
+  let share = readShare();
   let current: { url: string; qr: QrMatrix } | null = null;
   let scene: QrTreeScene | null = null;
   let mode: Mode = 'tree';
@@ -101,6 +104,8 @@ export function startApp(): void {
     if (scene) scene.setLink(url, result.qr);
     else drawFallback();
     toggle.disabled = false;
+    // First called after `tools` is set up, below.
+    tools.setReady(true);
   };
 
   const showError = (reason: LinkError | null): void => {
@@ -117,15 +122,32 @@ export function startApp(): void {
       return;
     }
     showError(null);
+    share = { ...share, url: result.url };
     // replaceState does not fire hashchange; show() runs directly.
-    history.replaceState(null, '', serializeShareHash({ url: result.url }));
+    replaceShareHash(share);
     show(result.url);
+  });
+
+  const tools = mountCheckTools({
+    getShare: () => share,
+    onSeason: (season) => {
+      share = { ...share, season, color: defaultColor(season) };
+      replaceShareHash(share);
+    },
+    getQr: () => current?.qr ?? null,
+    scene,
+    qrColors: {
+      light: palette.ground.light,
+      quiet: palette.ground.quiet,
+      dark: palette.ground.dark,
+    },
   });
 
   const switchMode = (): void => {
     if (!scene || !current) return;
     announce = true;
     status.textContent = '';
+    tools.transition(mode === 'tree' ? 'qr' : 'tree');
     scene.toggle();
   };
   toggle.addEventListener('click', switchMode);
@@ -133,8 +155,15 @@ export function startApp(): void {
 
   window.addEventListener('hashchange', () => {
     showError(null);
-    show(parseShareHash(location.hash).url);
+    share = readShare();
+    tools.showSeason(share.season);
+    show(share.url);
   });
 
-  show(parseShareHash(location.hash).url);
+  show(share.url);
+}
+
+function readShare(): ShareState {
+  const { url, season, color } = parseShareHash(location.hash);
+  return { url, season, color };
 }
