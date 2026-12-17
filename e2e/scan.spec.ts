@@ -4,6 +4,7 @@ import { SCAN_CASES, scanCase } from '../src/testing/scan-cases';
 import type { Season } from '../src/theme/palette';
 import {
   capture,
+  captureThroughCdp,
   decode,
   expectOnlyPalette,
   offPalette,
@@ -168,7 +169,13 @@ test('a pixel ratio change alone redraws the flat QR at the new resolution', asy
   });
   await expect.poll(ratio, { timeout: 30_000 }).toBe(2);
   await expect(stage(page)).toHaveAttribute('data-state', 'idle');
-  const png = await capture(page);
+  // Through the same CDP session: Playwright's screenshot does not know the override and
+  // was not in device pixels (it failed once with 22,702 mixed pixels).
+  const png = await captureThroughCdp(page, cdp);
+  const buffer = await page
+    .locator('#scene-canvas')
+    .evaluate((c: HTMLCanvasElement) => [c.width, c.height]);
+  expect([png.width, png.height]).toEqual(buffer);
   expect(decode(png)).toBe(link.expected);
   expectOnlyPalette(png);
 });

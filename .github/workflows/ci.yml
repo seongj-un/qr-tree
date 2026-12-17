@@ -48,10 +48,10 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run e2e
-      # The fractional pixel ratio check once failed on main and passed on its PR with the
-      # same tree. Run it several times in a row so a timing-dependent result shows here.
+      # The pixel ratio checks once failed and once passed with the same tree. Run them
+      # several times in a row so a timing-dependent result shows here.
       - if: ${{ !cancelled() }}
-        run: npx playwright test e2e/scan.spec.ts -g "fractional pixel ratio" --repeat-each 5
+        run: npx playwright test e2e/scan.spec.ts -g "pixel ratio" --repeat-each 5
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
