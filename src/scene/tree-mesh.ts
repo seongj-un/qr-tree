@@ -8,20 +8,19 @@
  * the wood sinks into the ground. Unfolding plays the same in reverse.
  */
 import {
-  BufferAttribute,
-  BufferGeometry,
   Color,
   CylinderGeometry,
+  DoubleSide,
   Group,
   InstancedMesh,
   Matrix4,
   MeshLambertMaterial,
   Quaternion,
   Vector3,
-  type IUniform,
 } from 'three';
 import { PALETTE, type Hex, type Triple } from '../theme/palette';
-import { leafGeometryData } from '../tree/leaf-shape';
+import { makeLeafGeometry } from './leaf-geometry';
+import { PartlyFlatMaterial } from './partly-flat-material';
 import {
   clamp01,
   easeInOutCubic,
@@ -37,58 +36,20 @@ import { LEAF_STRIDE, WOOD_STRIDE, type TreeInstances } from './tree-instances';
 const { tileHeight, foldBlockHeight, treeLattice } = PALETTE.voxel;
 const LEAF = PALETTE.tree.leaf;
 
-/** The maple card as a geometry (fan of 24 triangles, vertex shade). */
-export function leafGeometry(): BufferGeometry {
-  const data = leafGeometryData();
-  const geometry = new BufferGeometry();
-  geometry.setAttribute('position', new BufferAttribute(data.positions, 3));
-  geometry.setAttribute('normal', new BufferAttribute(data.normals, 3));
-  geometry.setAttribute('color', new BufferAttribute(data.colors, 3));
-  geometry.setIndex(new BufferAttribute(data.index, 1));
-  return geometry;
-}
-
-/**
- * Lambert, then pulled `flatten` of the way toward the unlit color x `albedo`: the cards
- * face the camera, which looks away from the sun, and plain Lambert turns the crown dull.
- */
-export class LeafMaterial extends MeshLambertMaterial {
-  private readonly flattenUniform: IUniform<number>;
-  private readonly albedoUniform: IUniform<number>;
-
-  constructor(flatten: number, albedo: number) {
-    super({ color: 0xffffff, vertexColors: true, side: 2 /* DoubleSide */ });
-    this.flattenUniform = { value: flatten };
-    this.albedoUniform = { value: albedo };
-    this.onBeforeCompile = (shader) => {
-      shader.uniforms['uLeafFlatten'] = this.flattenUniform;
-      shader.uniforms['uLeafAlbedo'] = this.albedoUniform;
-      shader.fragmentShader = shader.fragmentShader
-        .replace(
-          'void main() {',
-          'uniform float uLeafFlatten;\nuniform float uLeafAlbedo;\nvoid main() {',
-        )
-        .replace(
-          '#include <opaque_fragment>',
-          '#include <opaque_fragment>\n\tgl_FragColor.rgb = mix( gl_FragColor.rgb, diffuseColor.rgb * uLeafAlbedo, uLeafFlatten );',
-        );
-    };
-  }
-
-  override customProgramCacheKey(): string {
-    return 'leaf-flatten-lambert';
-  }
-}
-
 export class TreeMesh {
   readonly group = new Group();
   readonly leaves: InstancedMesh;
   readonly wood: InstancedMesh;
   /** World y of the top of the standing crown. */
   readonly topY: number;
-  private readonly leafGeometry = leafGeometry();
+  /** The same card and material as the fallen leaves (Fallen in grass.ts). */
+  private readonly leafGeometry = makeLeafGeometry();
   private readonly woodGeometry = new CylinderGeometry(1, 1, 1, 6, 1, false);
-  private readonly leafMaterial = new LeafMaterial(LEAF.flatten, LEAF.albedo);
+  private readonly leafMaterial = new PartlyFlatMaterial(LEAF, {
+    color: 0xffffff,
+    vertexColors: true,
+    side: DoubleSide,
+  });
   private readonly woodMaterial = new MeshLambertMaterial({ color: 0xffffff });
   private readonly leafData: Float32Array;
   private readonly leafTones: Uint8Array;

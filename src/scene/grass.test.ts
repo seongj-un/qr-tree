@@ -3,8 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { CELL, classifyModules, type Cells } from '../cells';
 import { encodeQr } from '../qr';
 import { PALETTE, type Season } from '../theme/palette';
+import { LEAF_SPAN, leafOutlinePoints } from '../tree/leaf-shape';
 import { Fallen, Grass, makeBlades, makeFallen } from './grass';
-import { LEAF_SPAN, leafOutlinePoints, makeLeafGeometry } from './leaf-geometry';
+import { makeLeafGeometry } from './leaf-geometry';
 
 /** The design's nine links (tools/render_batch.py LINKS). */
 const LINKS = [

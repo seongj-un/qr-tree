@@ -4,7 +4,10 @@ import { CELL, classifyModules } from '../cells';
 import { encodeQr } from '../qr';
 import { PALETTE } from '../theme/palette';
 import { generateTree } from '../tree/generate';
+import { Fallen } from './grass';
+import { PartlyFlatMaterial } from './partly-flat-material';
 import { LEAF_STRIDE, prepareTree, transferables, WOOD_STRIDE } from './tree-instances';
+import { TreeMesh } from './tree-mesh';
 
 const url = PALETTE.qr.defaultUrl;
 const encoded = encodeQr(url);
@@ -85,5 +88,34 @@ describe('prepareTree', { timeout: 30_000 }, () => {
     expect(copy.leaves.byteLength).toBe(0);
     expect(moved.leaves).toEqual(tree.leaves);
     expect(moved.tones).toEqual(tree.tones);
+  });
+});
+
+describe('leaf cards', () => {
+  it('are the same card and material on the tree as on the ground', () => {
+    const shades = PALETTE.seasons.autumn.leaf.options[0]?.shades;
+    if (!shades) throw new Error('no autumn color');
+    const mesh = new TreeMesh(tree, shades);
+    const fallen = new Fallen(cells.size, url, PALETTE.seasons.autumn, shades);
+    const crown = mesh.leaves.material;
+    const ground = fallen.mesh.material;
+    expect(crown).toBeInstanceOf(PartlyFlatMaterial);
+    expect(ground).toBeInstanceOf(PartlyFlatMaterial);
+    if (!(crown instanceof PartlyFlatMaterial) || !(ground instanceof PartlyFlatMaterial)) return;
+    expect([crown.flatten, crown.albedo]).toEqual([ground.flatten, ground.albedo]);
+    expect([crown.flatten, crown.albedo]).toEqual([
+      PALETTE.tree.leaf.flatten,
+      PALETTE.tree.leaf.albedo,
+    ]);
+    expect([crown.vertexColors, crown.side]).toEqual([ground.vertexColors, ground.side]);
+    expect(crown.customProgramCacheKey()).toBe(ground.customProgramCacheKey());
+    for (const name of ['position', 'normal', 'color']) {
+      expect(mesh.leaves.geometry.getAttribute(name).array).toEqual(
+        fallen.mesh.geometry.getAttribute(name).array,
+      );
+    }
+    expect(mesh.leaves.geometry.getIndex()?.array).toEqual(fallen.mesh.geometry.getIndex()?.array);
+    mesh.dispose();
+    fallen.dispose();
   });
 });
