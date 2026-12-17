@@ -38,7 +38,7 @@ import {
 } from './timeline';
 import { envelopePoints, TreeMesh } from './tree-mesh';
 import type { TreeInstances } from './tree-instances';
-import { createTreeSource, type TreeSource } from './tree-source';
+import { createTreeSource, type TreeSource, type TreeVia } from './tree-source';
 
 export type { Mode } from './timeline';
 
@@ -47,6 +47,8 @@ export interface SceneState {
   mode: Mode;
   /** True once nothing moves and the frame for `mode` is on the canvas. */
   idle: boolean;
+  /** Where the shown tree was grown, once it has arrived. */
+  tree?: TreeVia;
 }
 
 export interface SceneStyle {
@@ -118,6 +120,7 @@ export class QrTreeScene {
   private readonly treeSource: TreeSource = createTreeSource();
   /** What to play once the tree arrives: grow in, unfold from the flat view, or nothing. */
   private arrival: 'intro' | 'unfold' | 'none' = 'none';
+  private treeVia: TreeVia | null = null;
 
   /** Throws when WebGL is unavailable; callers fall back to the 2D view. */
   constructor(
@@ -196,11 +199,12 @@ export class QrTreeScene {
     this.unsettle();
   }
 
-  private onTree(url: string, grown: TreeInstances): void {
+  private onTree(url: string, grown: TreeInstances, via: TreeVia): void {
     const content = this.content;
     if (this.disposed || !content || content.url !== url || content.tree) return;
     const tree = new TreeMesh(grown, leafOption(this.style.season, this.style.color).shades);
     content.tree = tree;
+    this.treeVia = via;
     content.treePoints = new Float32Array([
       ...content.board.framePoints(GRASS_TOP),
       ...tree.framePoints(),
@@ -375,7 +379,7 @@ export class QrTreeScene {
       flatPoints: new Float32Array(flatPoints),
     };
     this.fitLight(cells.size);
-    this.treeSource.request(url, cells, (grown) => this.onTree(url, grown));
+    this.treeSource.request(url, cells, (grown, via) => this.onTree(url, grown, via));
   }
 
   private restyle(style: SceneStyle): void {
@@ -562,7 +566,9 @@ export class QrTreeScene {
   }
 
   private emit(): void {
-    this.options.onChange?.({ mode: this.timeline.mode, idle: !this.settling });
+    const state: SceneState = { mode: this.timeline.mode, idle: !this.settling };
+    if (this.content?.tree && this.treeVia) state.tree = this.treeVia;
+    this.options.onChange?.(state);
   }
 
   private readonly onContextLost = (event: Event): void => {

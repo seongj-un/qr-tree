@@ -8,9 +8,12 @@ import { generateTree } from '../tree/generate';
 import type { TreeRequest } from '../tree/tree.worker';
 import { prepareTree, type TreeInstances } from './tree-instances';
 
+/** Where a tree was grown: in the module worker, or on the main thread (the fallback). */
+export type TreeVia = 'worker' | 'main';
+
 export interface TreeSource {
   /** Calls `done` with the tree for `link` on `cells`, unless another request comes first. */
-  request(link: string, cells: Cells, done: (tree: TreeInstances) => void): void;
+  request(link: string, cells: Cells, done: (tree: TreeInstances, via: TreeVia) => void): void;
   dispose(): void;
 }
 
@@ -21,7 +24,7 @@ export function growHere(link: string, cells: Cells): TreeInstances {
 
 export function createTreeSource(): TreeSource {
   let latest = 0;
-  let waiting: ((tree: TreeInstances) => void) | null = null;
+  let waiting: ((tree: TreeInstances, via: TreeVia) => void) | null = null;
   let pending: { link: string; cells: Cells } | null = null;
   let worker: Worker | null = null;
   const local = (id: number, link: string, cells: Cells): void => {
@@ -29,7 +32,7 @@ export function createTreeSource(): TreeSource {
       if (id !== latest || !waiting) return;
       const done = waiting;
       waiting = null;
-      done(growHere(link, cells));
+      done(growHere(link, cells), 'main');
     }, 16);
   };
   try {
@@ -38,7 +41,7 @@ export function createTreeSource(): TreeSource {
       if (event.data.id !== latest || !waiting) return;
       const done = waiting;
       waiting = null;
-      done(event.data.tree);
+      done(event.data.tree, 'worker');
     };
     // A worker that cannot load (blocked script, old browser) falls back to the main thread.
     worker.onerror = () => {

@@ -56,6 +56,7 @@ export function startApp(): void {
       onState: (state: SceneState) => {
         root.dataset['mode'] = state.mode;
         root.dataset['state'] = state.idle ? 'idle' : 'busy';
+        if (state.tree) root.dataset['tree'] = state.tree;
         pill.setMode(state.mode);
       },
       onInfo: (text) => pill.setInfo(text),
