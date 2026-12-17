@@ -36,7 +36,9 @@ jobs:
     # @playwright/test 1.58.2 (Chromium 145, the build used locally) cannot install its
     # system dependencies on ubuntu-latest (26.04); 24.04 is supported.
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # The main e2e run takes about 15 min; the repeated ambience and pixel-ratio
+    # checks add about 6 min, which ran into a 20 min limit (run 50058372318).
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
