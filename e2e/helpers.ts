@@ -90,11 +90,13 @@ export async function brandBox(page: Page, which: Locator, png: PNG): Promise<Pi
     page.locator('#brand').evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect),
   ]);
   const scale = png.width / shot.width;
+  // Glyph edges are smoothed a pixel or so past the text box: take 2 CSS px more.
+  const pad = 2;
   const box = {
-    left: Math.max(0, Math.floor((logo.left - shot.left) * scale)),
-    top: Math.max(0, Math.floor((logo.top - shot.top) * scale)),
-    right: Math.min(png.width, Math.ceil((logo.right - shot.left) * scale)),
-    bottom: Math.min(png.height, Math.ceil((logo.bottom - shot.top) * scale)),
+    left: Math.max(0, Math.floor((logo.left - pad - shot.left) * scale)),
+    top: Math.max(0, Math.floor((logo.top - pad - shot.top) * scale)),
+    right: Math.min(png.width, Math.ceil((logo.right + pad - shot.left) * scale)),
+    bottom: Math.min(png.height, Math.ceil((logo.bottom + pad - shot.top) * scale)),
   };
   return box.left < box.right && box.top < box.bottom ? box : null;
 }
