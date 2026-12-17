@@ -66,8 +66,62 @@ export interface PixelBox {
  * the palette check skips the logo and nothing else. `expectBrandClear` checks that the
  * box stays off the code and its quiet zone.
  */
-export async function capture(page: Page, which = canvas(page)): Promise<PNG> {
-  return maskBrand(page, which, PNG.sync.read(await which.screenshot()));
+export async function capture(
+  page: Page,
+  which = canvas(page),
+  options: { timeout?: number } = {},
+): Promise<PNG> {
+  return maskBrand(page, which, PNG.sync.read(await which.screenshot(options)));
+}
+
+/** An error's first two lines without colors, for a message that sums up retries. */
+export function firstLine(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  // eslint-disable-next-line no-control-regex -- strip the terminal colors Playwright adds
+  const plain = text.replace(/\u001b\[[0-9;]*m/g, '');
+  const lines = plain.split('\n').filter((line) => line.trim() !== '');
+  return lines.slice(0, 2).join(' / ').slice(0, 300);
+}
+
+/**
+ * What the page's frames did over about `ms`: animation frames run, the different boxes
+ * the element had, and the stage state. It names a capture stuck "waiting for element to
+ * be stable": no frames means the page stopped drawing, several boxes mean the element
+ * kept moving. A page that does not answer within `ms` + 3 s says so (main thread busy).
+ */
+export async function frameReport(page: Page, selector = '#scene-canvas', ms = 2000) {
+  const report = page.evaluate(
+    ([sel, wait]) =>
+      new Promise<string>((resolve) => {
+        const element = document.querySelector(sel);
+        const stage = document.getElementById('stage');
+        const boxes = new Set<string>();
+        let frames = 0;
+        const look = (): void => {
+          const r = element?.getBoundingClientRect();
+          boxes.add(r ? `${r.x},${r.y},${r.width}x${r.height}` : 'none');
+        };
+        const tick = (): void => {
+          frames++;
+          look();
+          requestAnimationFrame(tick);
+        };
+        look();
+        requestAnimationFrame(tick);
+        setTimeout(() => {
+          const state = stage?.dataset ?? {};
+          resolve(
+            `${frames} frames in ${wait} ms, boxes ${[...boxes].join(' | ')}, ` +
+              `stage ${state['state']}/${state['mode']}, ${document.visibilityState}`,
+          );
+        }, wait);
+      }),
+    [selector, ms] as const,
+  );
+  const silent = new Promise<string>((resolve) =>
+    setTimeout(() => resolve(`the page did not answer in ${ms + 3000} ms`), ms + 3000),
+  );
+  return Promise.race([report, silent]);
 }
 
 /**

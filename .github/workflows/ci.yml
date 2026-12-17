@@ -51,10 +51,13 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run e2e
-      # The pixel ratio checks once failed and once passed with the same tree. Run them
+      # The pixel ratio checks once failed and once passed with the same tree, and so did
+      # the logo check (its first capture waited 15 s for the canvas to be stable). Run them
       # several times in a row so a timing-dependent result shows here.
       - if: ${{ !cancelled() }}
-        run: npx playwright test e2e/scan.spec.ts -g "pixel ratio" --repeat-each 5
+        run: >-
+          npx playwright test e2e/scan.spec.ts e2e/screen.spec.ts
+          -g "pixel ratio|logo stays off" --repeat-each 5
       - if: failure()
         uses: actions/upload-artifact@v7
         with:

@@ -3,11 +3,14 @@ import { encodeQr } from '../src/qr';
 import { DEFAULT_LINK } from '../src/share';
 import { scanCase } from '../src/testing/scan-cases';
 import {
+  canvas,
   capture,
   decode,
   expectBrandClear,
   expectOnlyPalette,
+  firstLine,
   flatCanvas,
+  frameReport,
   linkInput,
   openLink,
   overflowX,
@@ -210,12 +213,27 @@ test('the logo stays off the code and its quiet zone at every window shape', asy
     await page.setViewportSize({ width, height });
     await expect(page.locator('.app')).toHaveAttribute('data-brand', place);
     // The scene redraws after the resize; take the capture once it shows the code again.
-    await expect(async () => {
-      const png = await capture(page);
-      expect(decode(png)).toBe(link.expected);
-      expectOnlyPalette(png);
-      await expectBrandClear(page, png, encoded.qr.size, `${width}x${height}`);
-    }).toPass({ timeout: 15_000 });
+    // Each attempt is bounded and its error kept with what the frames did, so a timeout
+    // says which size and which check (main CI once timed out with no error at all: the
+    // first capture waited on "element to be stable" for the whole 15 s).
+    const attempts: string[] = [];
+    try {
+      await expect(async () => {
+        const where = `${width}x${height} attempt ${attempts.length + 1}`;
+        try {
+          const png = await capture(page, canvas(page), { timeout: 5_000 });
+          expect(decode(png), 'decode').toBe(link.expected);
+          expectOnlyPalette(png);
+          await expectBrandClear(page, png, encoded.qr.size, `${width}x${height}`);
+        } catch (error) {
+          attempts.push(`${where}: ${firstLine(error)}; ${await frameReport(page)}`);
+          throw error;
+        }
+      }).toPass({ timeout: 15_000 });
+    } catch (error) {
+      throw new Error(`${firstLine(error)}\n${attempts.join('\n')}`, { cause: error });
+    }
+    if (attempts.length > 0) console.log(`LOGO-RETRY ${attempts.join(' || ')}`);
   }
 });
 
