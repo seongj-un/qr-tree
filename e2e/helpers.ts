@@ -74,13 +74,20 @@ export async function capture(
   return maskBrand(page, which, PNG.sync.read(await which.screenshot(options)));
 }
 
-/** An error's first two lines without colors, for a message that sums up retries. */
+/**
+ * An error's first line and, for a Playwright action, the last step of its call log (where
+ * it was waiting), without colors: a message that sums up retries.
+ */
 export function firstLine(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
   // eslint-disable-next-line no-control-regex -- strip the terminal colors Playwright adds
   const plain = text.replace(/\u001b\[[0-9;]*m/g, '');
-  const lines = plain.split('\n').filter((line) => line.trim() !== '');
-  return lines.slice(0, 2).join(' / ').slice(0, 300);
+  const lines = plain.split('\n').map((line) => line.trim());
+  const head = lines.find((line) => line !== '') ?? '';
+  const log = lines.indexOf('Call log:');
+  const steps = log === -1 ? [] : lines.slice(log + 1).filter((line) => line.startsWith('-'));
+  const last = steps[steps.length - 1];
+  return (last ? `${head} / last step ${last}` : head).slice(0, 300);
 }
 
 /**
