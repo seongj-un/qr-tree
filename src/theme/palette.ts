@@ -93,7 +93,8 @@ export interface LeafParams {
     channel: { above: number; widen: number };
   };
   pushOut: Range;
-  sprig: { share: number; out: Range };
+  /** Outer cards pushed far off the surface, at most `maxOver` past the crown outline. */
+  sprig: { share: number; out: Range; maxOver: number; attach: number };
   holes: {
     target: number;
     res: number;
@@ -103,7 +104,11 @@ export interface LeafParams {
     spacing: number;
     topShare: number;
     edge: number;
+    /** Largest share of a hole's disc that wood may cover. */
+    woodMax: number;
   };
+  /** Small notches in the crown outline (fix 6). */
+  bites: { count: number; depth: number; radius: Range; spacing: number };
   branchWindow: { target: number; width: number; minReach: number };
   shellScale: number;
   edge: number;

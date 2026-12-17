@@ -8,25 +8,8 @@ import { DESIGN_LINKS } from './test-links';
  * The seven crown criteria of the design handoff (fix 6), measured like
  * tools/measure_tree.py on a mask drawn like tools/preview_tree.mjs. Seasons only recolor
  * the leaves (the generator never reads the season), so spring and summer share one mask;
- * both are listed so the table reads like the design's.
+ * both are listed so the table reads like the design's (renders/tree-metrics.txt).
  */
-
-/**
- * Criteria the current design version (palette v6, prototype as of 11:18) misses; the
- * design's own preview_tree.mjs + measure_tree.py give the same numbers. Fix 6 is meant
- * to close them: this list must be empty before the tree ships, and a link that starts
- * passing (or failing) something else fails the test until the list is updated.
- */
-const MISSED_BY_DESIGN_V6: Readonly<Record<string, readonly string[]>> = {
-  instagram: ['components'],
-  naver: ['outline'],
-  github: ['outline'],
-  repo: ['outline'],
-  example: ['outline'],
-  wiki: ['outline'],
-  long: ['outline'],
-};
-
 const measured = new Map<string, CrownMetrics>();
 const metricsOf = (url: string): CrownMetrics => {
   let m = measured.get(url);
@@ -43,27 +26,51 @@ describe('crown acceptance (design fix 6)', { timeout: 30_000 }, () => {
   const cases = DESIGN_LINKS.flatMap((link) =>
     (['spring', 'summer'] as const).map((season) => ({ ...link, season })),
   );
-  it.each(cases)('$key, $season', ({ key, url }) => {
+  it.each(cases)('$key, $season', ({ url }) => {
     const m = metricsOf(url);
     const failed = Object.entries(CROWN_RULES)
       .filter(([name, rule]) => !rule(m[name as keyof typeof CROWN_RULES]))
       .map(([name]) => name);
-    expect(failed, JSON.stringify(m)).toEqual(MISSED_BY_DESIGN_V6[key] ?? []);
+    expect(failed, JSON.stringify(m)).toEqual([]);
   });
 
-  // The design's own numbers for one link (preview_tree.mjs MASK + measure_tree.py on the
-  // prototype as of 11:18): the port and the measurement agree with the design's tools.
-  it('measures the default link like the design tools', () => {
-    const { slabPx, crownPx, ...m } = metricsOf(DESIGN_LINKS[0]?.url ?? '');
-    expect({ slabPx, crownPx }).toEqual({ slabPx: 600, crownPx: 413 });
-    expect(m).toEqual({
-      components: 1,
-      gap: 0.073,
-      crack: 0.116,
-      holes: 0.0359,
-      outline: 8,
-      wood: 0.0154,
-      width: 0.688,
-    });
+  // The design tools' own numbers (preview_tree.mjs MASK + measure_tree.py on the fix 6
+  // prototype): the port and the measurement agree with them to the last printed digit.
+  // repo sits on the outline limit (8.00), in the design's table too.
+  it.each([
+    [
+      'default',
+      {
+        components: 1,
+        gap: 0.068,
+        crack: 0.136,
+        holes: 0.0331,
+        outline: 8.68,
+        wood: 0.0139,
+        width: 0.675,
+      },
+      405,
+    ],
+    [
+      'repo',
+      {
+        components: 1,
+        gap: 0.071,
+        crack: 0.146,
+        holes: 0.0343,
+        outline: 8,
+        wood: 0.0112,
+        width: 0.683,
+      },
+      410,
+    ],
+  ] as const)('measures %s like the design tools', (key, expected, crownPx) => {
+    const {
+      slabPx,
+      crownPx: px,
+      ...m
+    } = metricsOf(DESIGN_LINKS.find((l) => l.key === key)?.url ?? '');
+    expect({ slabPx, crownPx: px }).toEqual({ slabPx: 600, crownPx });
+    expect(m).toEqual(expected);
   });
 });

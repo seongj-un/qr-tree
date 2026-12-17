@@ -66,19 +66,21 @@
         "passes": 2,
         "channel": { "above": 1.0, "widen": 1.5 }
       },
-      "pushOut": [0.2, 0.8],
-      "sprig": { "share": 0.08, "out": [2.0, 3.2] },
+      "pushOut": [0.3, 1.0],
+      "sprig": { "share": 0.32, "out": [2.4, 4.0], "maxOver": 1.4, "attach": 1.0 },
       "holes": {
-        "target": 0.038,
+        "target": 0.032,
+        "woodMax": 0.35,
         "res": 0.25,
         "bandFrom": 20.5,
-        "max": 80,
-        "radius": [1.5, 2.1],
-        "spacing": 4.0,
+        "max": 140,
+        "radius": [1.2, 1.5],
+        "spacing": 2.4,
         "topShare": 0.5,
         "edge": 0.25
       },
-      "branchWindow": { "target": 0.011, "width": 0.8, "minReach": 0.35 },
+      "bites": { "count": 10, "radius": [1.4, 2.0], "depth": 0.3, "spacing": 5 },
+      "branchWindow": { "target": 0.007, "width": 0.8, "minReach": 0.35 },
       "shellScale": 1.0,
       "edge": 0,
       "outward": 0.7,
@@ -97,7 +99,7 @@
       "max": 14000
     },
     "envelope": {
-      "radiusOfSlab": 0.48,
+      "radiusOfSlab": 0.472,
       "bottomShare": 0.11,
       "frontBottomShare": 0.24,
       "widestAt": 0.4,

@@ -34,7 +34,7 @@ describe('generateTree', { timeout: 30_000 }, () => {
     const model = treeOf(url);
     expect(model.wood.length + model.leaves.length).toBeLessThanOrEqual(MAX_TREE_INSTANCES);
     expect(model.density).toBe(PALETTE.tree.leaf.density);
-    // Design fix 6: about 200-270 wood pieces and 3,000-3,500 leaf cards per link.
+    // Design fix 6: about 200-260 wood pieces and 2,600-3,400 leaf cards per link.
     expect(model.wood.length).toBeGreaterThan(150);
     expect(model.leaves.length).toBeGreaterThan(2000);
     expect(model.height).toBe(Math.round(PALETTE.voxel.treeLattice * PALETTE.tree.heightOfSlab));
@@ -75,9 +75,9 @@ describe('generateTree', { timeout: 30_000 }, () => {
   // Shared links show the tree these values pin. Regenerate them only on purpose (a new
   // design version), and say in the PR that shared links grow a different tree.
   it.each([
-    ['default', '249/3279/6c1d8c72/1013bc03'],
-    ['naver', '219/3074/a9554d95/4aeef8c2'],
-    ['long', '253/3463/f1d05ba9/8b89c237'],
+    ['default', '245/3032/9dd74e30/fa817ac4'],
+    ['naver', '215/2638/978e5ebc/c65d4873'],
+    ['long', '233/2913/28e73e08/55fa0257'],
   ])('golden tree: %s', (key, expected) => {
     const url = DESIGN_LINKS.find((l) => l.key === key)?.url ?? '';
     expect(fingerprint(treeOf(url))).toBe(expected);
