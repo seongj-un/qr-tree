@@ -281,6 +281,46 @@ test('the save and share menu works from the keyboard', async ({ page }) => {
   await expect(share).toBeFocused();
 });
 
+// Issue #11: the press that closed the menu also turned the tree into the code and left
+// the focus on the stage. A click at 1440 and a tap at 360, as QA reproduced it.
+test('a press on the stage while the menu is open only closes the menu', async ({
+  page,
+}, testInfo) => {
+  const touch = testInfo.project.use.hasTouch === true;
+  await openLink(page, scanCase('short').input);
+  await waitIdle(page, 'tree');
+  // Record every view the stage reports from here on.
+  await page.evaluate(() => {
+    const box = document.getElementById('stage') as HTMLElement;
+    const modes: string[] = [];
+    (window as unknown as { modes: string[] }).modes = modes;
+    new MutationObserver(() => modes.push(box.dataset['mode'] ?? '')).observe(box, {
+      attributes: true,
+      attributeFilter: ['data-mode'],
+    });
+  });
+  const modes = () => page.evaluate(() => (window as unknown as { modes: string[] }).modes);
+  const share = page.locator('#share');
+  const press = () => (touch ? stage(page).tap() : stage(page).click());
+  await (touch ? share.tap() : share.click());
+  await expect(page.locator('#share-menu')).toHaveCount(1);
+
+  await press();
+  await expect(page.locator('#share-menu')).toHaveCount(0);
+  await expect(share).toBeFocused();
+  await expect(share).toHaveAttribute('aria-expanded', 'false');
+  // QA saw the fold start 150 ms after the press; give it well over that.
+  await page.waitForTimeout(600);
+  expect(await modes()).toEqual([]);
+  await expect(stage(page)).toHaveAttribute('data-mode', 'tree');
+  await expect(stage(page)).toHaveAttribute('data-state', 'idle');
+
+  // The next press turns the view as usual.
+  await press();
+  await expect(stage(page)).toHaveAttribute('data-mode', 'qr');
+  await waitIdle(page, 'qr');
+});
+
 test('seasons and colors are radio groups: arrows move, the hash and dots follow', async ({
   page,
 }) => {

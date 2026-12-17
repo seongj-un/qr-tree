@@ -13,6 +13,12 @@ export interface ShareMenuOptions {
    * item stays, disabled. Read when the menu opens and on `refresh`.
    */
   canSaveScene: () => boolean;
+  /**
+   * Places where a press outside only closes the menu: the press does nothing else there
+   * and the focus goes back to the button. The stage goes here: a tap anywhere on it turns
+   * the view, and on a phone most presses meant to close the menu land on it.
+   */
+  closeOnlyIn?: readonly HTMLElement[];
   onAction: (action: ShareAction) => void;
 }
 
@@ -55,15 +61,40 @@ export function mountShareMenu(options: ShareMenuOptions): ShareMenu {
     if (focusButton) button.focus({ preventScroll: true });
   };
 
+  /** Drop the click that ends the press which closed the menu (and only that one). */
+  const swallowClick = (): void => {
+    const stop = (event: Event): void => {
+      event.stopPropagation();
+      event.preventDefault();
+      done();
+    };
+    const done = (): void => {
+      document.removeEventListener('click', stop, true);
+      document.removeEventListener('pointerdown', done, true);
+    };
+    document.addEventListener('click', stop, true);
+    // A press that ends without a click (a drag off the stage) must not eat the next one.
+    window.setTimeout(() => document.addEventListener('pointerdown', done, true), 0);
+  };
+
   const onOutside = (event: PointerEvent): void => {
     const target = event.target;
     if (target instanceof Node && (menu?.contains(target) || button.contains(target))) return;
+    const quiet =
+      target instanceof Node && (options.closeOnlyIn ?? []).some((area) => area.contains(target));
     close(false);
+    if (quiet) {
+      // The same press must not also act there (turn the stage) or take the focus.
+      event.preventDefault();
+      swallowClick();
+    }
     // The press itself moves focus next (to what was pressed, or to the page): give it
     // back to the button afterwards unless another control took it.
     window.setTimeout(() => {
       const active = document.activeElement;
-      if (active === null || active === document.body) button.focus({ preventScroll: true });
+      if (quiet || active === null || active === document.body) {
+        button.focus({ preventScroll: true });
+      }
     }, 0);
   };
 

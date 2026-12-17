@@ -214,6 +214,8 @@ export function startApp(): void {
     button: byId('share', HTMLButtonElement),
     host: byId('url-row', HTMLFormElement),
     canSaveScene: () => stage.scene !== null && !stage.scene.growing,
+    // A press on the stage while the menu is open only closes the menu (issue #11).
+    closeOnlyIn: [root],
     onAction: (action) => void run(action),
   });
 
