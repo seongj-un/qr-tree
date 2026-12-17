@@ -3,6 +3,14 @@
  * a stage on top, one control cluster under it. Values come from palette.json `ui`.
  */
 
+/* A subset of Pretendard Variable (OFL), renamed; see assets/fonts/OFL.txt. */
+@font-face {
+  font-family: 'QR Tree Sans';
+  src: url('./assets/fonts/qr-tree-sans.woff2') format('woff2');
+  font-weight: 45 930;
+  font-display: block;
+}
+
 :root {
   --bg: #f3ede1;
   --field: #fff9f2;
