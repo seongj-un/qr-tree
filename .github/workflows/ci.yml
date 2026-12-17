@@ -38,7 +38,8 @@ jobs:
     # @playwright/test 1.58.2 (Chromium 145, the build used locally) cannot install its
     # system dependencies on ubuntu-latest (26.04); 24.04 is supported.
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # The run takes about 13 min and the six pixel ratios repeated five times about 6 more.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
