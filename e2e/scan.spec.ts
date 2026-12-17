@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { SCAN_CASES, scanCase } from '../src/testing/scan-cases';
 import { TRANSITION } from '../src/scene/transition';
 import {
@@ -111,28 +111,52 @@ test('a pixel ratio change alone redraws the flat QR at the new resolution', asy
   expect(decode(await capture(page))).toBe(link.expected);
 });
 
-test('reduced motion switches without the animation', async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  const link = scanCase('short');
-  await openLink(page, link.input);
-  const elapsed = await page.evaluate(
+/**
+ * Press the mode button and count the animation frames drawn until the scene is idle.
+ * Counting frames, not milliseconds, keeps the check independent of how busy the
+ * machine is (a single software-rendered frame can take most of a second).
+ */
+async function framesForOneSwitch(page: Page): Promise<number> {
+  return page.evaluate(
     () =>
       new Promise<number>((resolve) => {
         const box = document.getElementById('scene');
         const button = document.getElementById('mode-toggle');
         if (!box || !button) throw new Error('missing scene');
-        const start = performance.now();
-        new MutationObserver(() => {
-          if (box.dataset['state'] === 'idle') resolve(performance.now() - start);
-        }).observe(box, { attributes: true });
+        const original = window.requestAnimationFrame.bind(window);
+        let frames = 0;
+        window.requestAnimationFrame = (callback) =>
+          original((time) => {
+            frames++;
+            callback(time);
+          });
+        const observer = new MutationObserver(() => {
+          if (box.dataset['state'] !== 'idle') return;
+          observer.disconnect();
+          window.requestAnimationFrame = original;
+          resolve(frames);
+        });
+        observer.observe(box, { attributes: true });
         button.click();
       }),
   );
-  expect(elapsed).toBeLessThan(TRANSITION.durationMs / 2);
+}
+
+test('reduced motion switches in one frame, without the animation', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const link = scanCase('short');
+  await openLink(page, link.input);
+  expect(await framesForOneSwitch(page)).toBe(1);
   await waitIdle(page, 'qr');
   const png = await capture(page);
   expect(decode(png)).toBe(link.expected);
   expectOnlyPalette(png);
+
+  // The same count sees the animation once motion is allowed again. Frame time is capped
+  // at 250 ms, so the run takes at least durationMs / 250 frames however slow they are.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  expect(await framesForOneSwitch(page)).toBeGreaterThanOrEqual(TRANSITION.durationMs / 250);
+  await waitIdle(page, 'tree');
 });
 
 test('a typed link replaces the code and the share hash; a bad one shows an error', async ({
