@@ -210,7 +210,13 @@ test('the logo stays off the code and its quiet zone at every window shape', asy
     [600, 800, 'above'],
   ];
   for (const [width, height, place] of sizes) {
-    await page.setViewportSize({ width, height });
+    // Not with the size the page already has (the first, 1440x900): in CI the canvas
+    // screenshot right after such a call waited on "element to be stable" past 5 s in
+    // every run (once past 15 s), while the canvas stood still at 60 frames a second.
+    const now = page.viewportSize();
+    if (now?.width !== width || now.height !== height) {
+      await page.setViewportSize({ width, height });
+    }
     await expect(page.locator('.app')).toHaveAttribute('data-brand', place);
     // The scene redraws after the resize; take the capture once it shows the code again.
     // Each attempt is bounded and its error kept with what the frames did, so a timeout
