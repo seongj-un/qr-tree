@@ -10,7 +10,7 @@ import {
 import { SEASONS, type Season } from '../theme/seasons';
 import { AMBIENCE, createAmbience } from './ambience';
 import { dB } from './graph';
-import { LEVELS } from './voices';
+import { LEVELS, SEASON_TRIM_DB, seasonLevel } from './voices';
 
 function setup(season: Season = 'spring') {
   const clock = new FakeClock();
@@ -115,7 +115,11 @@ describe('ambience', () => {
     ambience.setSeason('autumn');
     const [, autumn] = buses();
     expect(spring?.gain.last()).toEqual({ kind: 'linear', value: 0, time: 14 });
-    expect(autumn?.gain.last()).toEqual({ kind: 'linear', value: 1, time: 14 });
+    expect(autumn?.gain.last()).toEqual({
+      kind: 'linear',
+      value: seasonLevel('autumn'),
+      time: 14,
+    });
     clock.advance(2100);
     expect(buses()).toEqual([autumn]);
     expect(
@@ -247,9 +251,14 @@ describe('ambience', () => {
     const knock = made.find((n): n is FakeOscillator => n instanceof FakeOscillator);
     expect(knock?.frequency.value).toBe(120);
     expect(knock?.startedAt).toBeCloseTo(2 + AMBIENCE.foldKnockAtS, 9);
+    // The design level, raised by the season trim like the ambience (spring here).
+    const level = dB(-28) * seasonLevel('spring');
     for (const node of made) {
-      if (node instanceof FakeGain) expect(node.gain.max()).toBeLessThanOrEqual(dB(-28));
+      if (node instanceof FakeGain) expect(node.gain.max()).toBeLessThanOrEqual(level + 1e-9);
     }
+    expect(made.some((n) => n instanceof FakeGain && Math.abs(n.gain.max() - level) < 1e-9)).toBe(
+      true,
+    );
     expect(made.some((n) => n.outputs.has(master()))).toBe(true);
     clock.advance(1000);
     expect(made.filter((n) => n.outputs.size > 0)).toEqual([]);
@@ -303,6 +312,21 @@ describe('ambience', () => {
       fadeInS: 1.5,
       fadeOutS: 0.6,
       crossfadeS: 2,
+      foldRustleS: 0.26,
+      foldKnockAtS: 0.264,
+      unfoldRustleS: 0.3,
     });
+  });
+
+  it('raises each season bus by its measured trim, and only the bus', async () => {
+    expect(SEASON_TRIM_DB).toEqual({ spring: 22, summer: 31, autumn: 26 });
+    for (const season of SEASONS) {
+      const { ambience, buses, master, clock } = setup(season);
+      ambience.setEnabled(true);
+      clock.advance(3000);
+      const [bus] = buses();
+      expect(bus?.gain.value).toBeCloseTo(seasonLevel(season), 9);
+      expect(master().gain.max()).toBeLessThanOrEqual(0.25);
+    }
   });
 });

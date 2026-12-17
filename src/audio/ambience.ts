@@ -1,18 +1,19 @@
 import type { Season } from '../theme/seasons';
 import { browserScheduler, dB, gain, Owner, type Random, type Scheduler } from './graph';
-import { createVoice, noiseBurst, type Voice } from './voices';
+import { createVoice, noiseBurst, seasonLevel, type Voice } from './voices';
 
 /** From the design handoff ("배경음"). */
 export const AMBIENCE = {
-  /** Master gain when on; never more (about -28 LUFS). */
+  /** Master gain when on; never more. Season buses carry the loudness trim. */
   masterGain: 0.25,
   fadeInS: 1.5,
   fadeOutS: 0.6,
   crossfadeS: 2,
-  /** Fold and unfold sounds. */
-  foldRustleS: 0.3,
-  foldKnockAtS: 0.475,
-  unfoldRustleS: 0.4,
+  /** Fold and unfold sounds, for the 400 ms fold: the knock lands as the blocks finish rising (t 0.66). */
+  foldRustleS: 0.26,
+  foldKnockAtS: 0.264,
+  unfoldRustleS: 0.3,
+  /** Before the season trim. */
   effectLevel: dB(-28),
 } as const;
 
@@ -113,7 +114,7 @@ export function createAmbience(options: AmbienceOptions): Ambience {
     }
     if (!voice) {
       voice = createVoice(ctx, season, shell.master, scheduler, random);
-      voice.bus.gain.value = 1;
+      voice.bus.gain.value = seasonLevel(season);
     }
     rampTo(shell.master.gain, AMBIENCE.masterGain, AMBIENCE.fadeInS);
   };
@@ -141,9 +142,12 @@ export function createAmbience(options: AmbienceOptions): Ambience {
   };
   visibility.addEventListener('visibilitychange', onVisibility);
 
-  const effect = (build: (owner: Owner, output: AudioNode, t: number) => void): void => {
+  /** Effects play through the master at the design level times the season's trim. */
+  const effect = (
+    build: (owner: Owner, output: AudioNode, t: number, level: number) => void,
+  ): void => {
     if (!enabled || !visible() || !shell || !ctx) return;
-    build(shell.owner, shell.master, ctx.currentTime);
+    build(shell.owner, shell.master, ctx.currentTime, AMBIENCE.effectLevel * seasonLevel(season));
   };
 
   return {
@@ -173,31 +177,31 @@ export function createAmbience(options: AmbienceOptions): Ambience {
         leaving.delete(old);
       });
       voice = createVoice(ctx, season, shell.master, scheduler, random);
-      rampTo(voice.bus.gain, 1, AMBIENCE.crossfadeS);
+      rampTo(voice.bus.gain, seasonLevel(season), AMBIENCE.crossfadeS);
     },
 
     playFold() {
-      effect((owner, output, t) => {
+      effect((owner, output, t, level) => {
         noiseBurst(owner, output, random, {
           at: t,
           length: AMBIENCE.foldRustleS,
           attack: 0.03,
-          level: AMBIENCE.effectLevel,
+          level,
           band: [3000, 0.9],
           slideTo: 700,
           pan: 0,
         });
-        knock(owner, output, t + AMBIENCE.foldKnockAtS);
+        knock(owner, output, t + AMBIENCE.foldKnockAtS, level);
       });
     },
 
     playUnfold() {
-      effect((owner, output, t) => {
+      effect((owner, output, t, level) => {
         noiseBurst(owner, output, random, {
           at: t,
           length: AMBIENCE.unfoldRustleS,
           attack: 0.05,
-          level: AMBIENCE.effectLevel,
+          level,
           band: [700, 0.9],
           slideTo: 3000,
           pan: 0,
@@ -218,12 +222,12 @@ export function createAmbience(options: AmbienceOptions): Ambience {
 }
 
 /** A soft 120 Hz knock, 60 ms. */
-function knock(owner: Owner, output: AudioNode, at: number): void {
+function knock(owner: Owner, output: AudioNode, at: number, level: number): void {
   const tone = owner.source(owner.ctx.createOscillator());
   tone.frequency.value = 120;
   const env = gain(owner, 0);
   env.gain.setValueAtTime(0, at);
-  env.gain.linearRampToValueAtTime(AMBIENCE.effectLevel, at + 0.008);
+  env.gain.linearRampToValueAtTime(level, at + 0.008);
   env.gain.linearRampToValueAtTime(0, at + 0.06);
   tone.connect(env).connect(output);
   tone.start(at);

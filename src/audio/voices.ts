@@ -28,9 +28,26 @@ export const LEVELS = {
   autumnLeaves: dB(-32),
 } as const;
 
+/**
+ * Level of each season's bus, in dB, so the speakers get about the loudness the design
+ * asks for (handoff: about -28 LUFS; Hermes: about -30 dBFS RMS per season, peaks at
+ * most 0.25). Measured in Chromium, left and right apart, over 18 s per season, master
+ * at 0.25, before this trim: spring -56.4 dBFS RMS (peak 0.018, birds), summer -64.9
+ * (peak 0.006), autumn -56.1 (peak 0.0073). The peak cap wins where the two disagree:
+ * the birds and the leaf gusts peak 20 dB over the average, so spring and summer stop
+ * about 3-4 dB short of -30. Fold and unfold sounds follow the season's trim.
+ */
+export const SEASON_TRIM_DB: Readonly<Record<Season, number>> = {
+  spring: 22,
+  summer: 31,
+  autumn: 26,
+};
+
+export const seasonLevel = (season: Season): number => dB(SEASON_TRIM_DB[season]);
+
 export interface Voice {
   readonly season: Season;
-  /** The season bus: 0 to 1 while fading in, 1 to 0 while fading out. */
+  /** The season bus: 0 up to seasonLevel(season) while fading in, back to 0 fading out. */
   readonly bus: GainNode;
   readonly owner: Owner;
 }
