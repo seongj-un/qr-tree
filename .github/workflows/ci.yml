@@ -38,8 +38,10 @@ jobs:
     # @playwright/test 1.58.2 (Chromium 145, the build used locally) cannot install its
     # system dependencies on ubuntu-latest (26.04); 24.04 is supported.
     runs-on: ubuntu-24.04
-    # The run takes about 13 min and the six pixel ratios repeated five times about 6 more.
-    timeout-minutes: 30
+    # The main run takes about 13 min, the six pixel ratios and the logo check repeated
+    # five times about 8 more, and the repeated ambience checks about 6 (a 20 min limit
+    # cancelled run 50058372318).
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
         with:
@@ -58,6 +60,9 @@ jobs:
         run: >-
           npx playwright test e2e/scan.spec.ts e2e/screen.spec.ts
           -g "pixel ratio|logo stays off" --repeat-each 5
+      # The 32 s ambience levels in Chromium, three times each, to see how much they move.
+      - if: ${{ !cancelled() }}
+        run: npx playwright test e2e/export-audio.spec.ts -g "ambience over 32 s" --repeat-each 3
       - if: failure()
         uses: actions/upload-artifact@v7
         with:

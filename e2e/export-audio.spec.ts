@@ -1,6 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Download, type Page } from '@playwright/test';
 import { PNG } from 'pngjs';
+import { AMBIENCE } from '../src/audio/ambience';
+import { AMBIENCE_PEAK, effectLevel } from '../src/audio/voices';
 import { exportModulePx } from '../src/export/qr-image';
 import { encodeQr } from '../src/qr';
 import { scanCase } from '../src/testing/scan-cases';
@@ -140,15 +142,23 @@ async function tapAudio(page: Page): Promise<void> {
       if (args[0] instanceof AudioDestinationNode) {
         let tap = taps.get(this.context);
         if (!tap) {
+          // Up-mix to stereo the way the speakers do (mono goes to both sides) before
+          // splitting: a splitter up-mixes discretely, so a mono signal (summer, and spring
+          // between bird bursts) read as silence on the right and 3 dB too quiet overall.
+          const speakers = this.context.createGain();
+          speakers.channelCount = 2;
+          speakers.channelCountMode = 'explicit';
+          speakers.channelInterpretation = 'speakers';
           const splitter = this.context.createChannelSplitter(2);
+          connect.call(speakers, splitter);
           const channels = [0, 1].map((output) => {
             const analyser = this.context.createAnalyser();
             analyser.fftSize = 32768;
             connect.call(splitter, analyser, output);
             return analyser;
           });
-          tap = splitter;
-          taps.set(this.context, splitter);
+          tap = speakers;
+          taps.set(this.context, speakers);
           (window as unknown as { audioProbe: unknown }).audioProbe = {
             ctx: this.context,
             channels,
@@ -167,9 +177,12 @@ interface Level {
   peak: number;
 }
 
-/** RMS (dBFS, both channels) and the highest channel peak, over about 5 s. */
-async function measure(page: Page): Promise<Level> {
-  return page.evaluate(async () => {
+/**
+ * RMS (dBFS, both channels) and the highest channel peak, over `reads` analyser windows
+ * read 740 ms apart (about 5 s for 7; 32768 samples nearly tile that at 44.1 kHz).
+ */
+async function measure(page: Page, reads = 7): Promise<Level> {
+  return page.evaluate(async (reads) => {
     const probe = (
       window as unknown as { audioProbe?: { ctx: AudioContext; channels: AnalyserNode[] } }
     ).audioProbe;
@@ -178,7 +191,7 @@ async function measure(page: Page): Promise<Level> {
     let sum = 0;
     let count = 0;
     let peak = 0;
-    for (let read = 0; read < 7; read++) {
+    for (let read = 0; read < reads; read++) {
       for (const channel of probe.channels) {
         channel.getFloatTimeDomainData(data);
         for (const v of data) {
@@ -190,7 +203,7 @@ async function measure(page: Page): Promise<Level> {
       await new Promise((resolve) => setTimeout(resolve, 740));
     }
     return { state: probe.ctx.state, rmsDb: 10 * Math.log10(sum / count), peak };
-  });
+  }, reads);
 }
 
 /**
@@ -263,7 +276,7 @@ test('the ambience plays each season near the design level, and stops when hidde
   );
   for (const level of Object.values(levels)) {
     expect(level.state).toBe('running');
-    // About -30 dBFS (spring and summer stop near -34 to keep the peak); 5 s windows vary.
+    // About -30 dBFS; 5 s windows of birds and gusts vary by several dB.
     expect(level.rmsDb).toBeGreaterThan(-42);
     expect(level.rmsDb).toBeLessThan(-26);
     expect(level.peak).toBeLessThanOrEqual(0.25);
@@ -283,3 +296,35 @@ test('the ambience plays each season near the design level, and stops when hidde
   await expect.poll(() => audioState(page)).toBe('suspended');
   expect(problems).toEqual([]);
 });
+
+/**
+ * The loudness check in Chromium over a window of more than 30 s per season, to confirm
+ * the Node offline measurement (src/audio/loudness.test.ts) that set the trims. The
+ * ceiling holds the ambience under AMBIENCE_PEAK whatever the random voices do. The
+ * loudest a press can add is the knock, a full-scale sine at the effect level through
+ * the master gain; the rustle peaks lower (checked offline).
+ */
+for (const season of ['spring', 'summer', 'autumn'] as const) {
+  test(`the ${season} ambience over 32 s: about -30 dBFS, and room for a press under 0.25`, async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== 'desktop-1440', 'one browser run is enough for audio');
+    test.setTimeout(150_000);
+    await tapAudio(page);
+    await openLink(page, 'example.com/sound', `&s=${season}`);
+    await page.locator('#sound').click();
+    // Past the 1.5 s fade in.
+    await page.waitForTimeout(2500);
+    const level = await measure(page, 44);
+    const knock = AMBIENCE.masterGain * effectLevel(season);
+    console.log(
+      `${season} ambience over 32 s: ${JSON.stringify(level)}, ceiling ${AMBIENCE_PEAK[season]}, knock ${knock.toFixed(4)}`,
+    );
+    testInfo.annotations.push({ type: 'ambience', description: JSON.stringify(level) });
+    expect(level.state).toBe('running');
+    expect(level.rmsDb).toBeGreaterThan(-32);
+    expect(level.rmsDb).toBeLessThan(-28);
+    expect(level.peak).toBeLessThanOrEqual(AMBIENCE_PEAK[season]);
+    expect(level.peak + knock).toBeLessThanOrEqual(0.25);
+  });
+}
