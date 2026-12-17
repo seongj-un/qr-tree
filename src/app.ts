@@ -1,169 +1,241 @@
-import { normalizeLink, type LinkError } from './link';
-import { encodeQr, type QrMatrix } from './qr';
-import { drawFlatQr } from './scene/fallback2d';
-import { watchPixelRatio } from './scene/pixel-ratio';
-import { QrTreeScene, type SceneState } from './scene/scene';
-import type { Mode } from './scene/transition';
-import { mountCheckTools } from './check-tools';
-import { parseShareHash, replaceShareHash, type ShareState } from './share';
-import { getPalette } from './theme/palette';
-import { defaultColor } from './theme/seasons';
-
-const ERROR_TEXT: Record<LinkError, string> = {
-  empty: '링크를 입력해 주세요.',
-  'not-a-link': '웹 주소(http, https)만 넣을 수 있어요.',
-  'too-long': '링크가 너무 길어서 QR 코드에 담을 수 없어요.',
-};
-
-const TOGGLE_TEXT: Record<Mode, string> = { tree: 'QR 코드로 보기', qr: '나무로 보기' };
-const STATUS_TEXT: Record<Mode, string> = { tree: '지금 화면: 나무', qr: '지금 화면: QR 코드' };
-
-function byId<T extends HTMLElement>(id: string, type: { new (): T }): T {
-  const element = document.getElementById(id);
-  if (!(element instanceof type)) throw new Error(`#${id} is missing`);
-  return element;
-}
-
-const prefersReducedMotion = (): boolean =>
-  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+import { createAmbience } from './audio/ambience';
+import { classifyModules } from './cells';
+import { copyText } from './export/clipboard';
+import { makeQrImage, makeSceneImage, type ImageResult } from './export/images';
+import { cellImageColors } from './export/qr-image';
+import { saveBlob } from './export/save';
+import { encodeQr } from './qr';
+import type { SceneState } from './scene/scene';
+import { DEFAULT_LINK, parseShareHash, replaceShareHash, shareUrl, type ShareState } from './share';
+import { flatColors, PALETTE, type Season } from './theme/palette';
+import { defaultColor, isColorOf, SEASONS } from './theme/seasons';
+import { byId, el, prefersReducedMotion } from './ui/dom';
+import { icon } from './ui/icons';
+import { mountLinkField } from './ui/link-field';
+import { Pill } from './ui/pill';
+import { PILL_TEXT } from './ui/pill-state';
+import { mountRadioGroup, type RadioGroup } from './ui/radio-group';
+import { mountShareMenu, type ShareAction } from './ui/share-menu';
+import { Stage, type StageContent } from './ui/stage';
 
 export function startApp(): void {
-  const form = byId('link-form', HTMLFormElement);
-  const input = byId('link-input', HTMLInputElement);
-  const error = byId('link-error', HTMLElement);
-  const sceneBox = byId('scene', HTMLElement);
-  let canvas = byId('scene-canvas', HTMLCanvasElement);
-  const toggle = byId('mode-toggle', HTMLButtonElement);
-  const status = byId('scene-status', HTMLOutputElement);
-  const fallbackNote = byId('fallback-note', HTMLElement);
-  const palette = getPalette();
+  const root = byId('stage', HTMLElement);
+  const input = byId('url', HTMLInputElement);
+  const field = byId('field', HTMLElement);
+  const soundButton = byId('sound', HTMLButtonElement);
+  const dots = byId('dots', HTMLElement);
+  const dotsLabel = byId('leaf-label', HTMLElement);
 
-  let share = readShare();
-  let current: { url: string; qr: QrMatrix } | null = null;
-  let scene: QrTreeScene | null = null;
-  let mode: Mode = 'tree';
-  let announce = false;
+  let share: ShareState = readShare();
+  /** The last color picked in each season; the first visit uses the default. */
+  const colorOf = new Map<Season, string>([[share.season, share.color]]);
+  let content: StageContent | null = null;
 
-  const describe = (): void => {
-    if (!current) return;
-    const what = mode === 'qr' || !scene ? 'QR 코드' : 'QR 코드 위의 나무';
-    canvas.setAttribute('aria-label', `${what}. 링크: ${current.url}`);
-  };
+  const pill = new Pill({
+    slot: byId('pill-slot', HTMLElement),
+    announcer: byId('announcer', HTMLElement),
+    input,
+    field,
+    onHint: () => toggle(),
+    fallbackFocus: () => (stage.canTurn ? root : input),
+  });
 
-  const onSceneChange = (state: SceneState): void => {
-    mode = state.mode;
-    sceneBox.dataset['mode'] = state.mode;
-    sceneBox.dataset['state'] = state.idle ? 'idle' : 'busy';
-    toggle.textContent = TOGGLE_TEXT[state.mode];
-    describe();
-    if (state.idle && announce) {
-      announce = false;
-      status.textContent = STATUS_TEXT[state.mode];
-    }
-  };
+  const ambience = createAmbience({ season: share.season });
 
-  try {
-    scene = new QrTreeScene(canvas, {
-      palette,
+  const stage = new Stage(
+    {
+      root,
+      view: byId('stage-view', HTMLElement),
+      vignette: byId('vignette', HTMLElement),
+      sceneCanvas: byId('scene-canvas', HTMLCanvasElement),
+      rainCanvas: byId('rain-canvas', HTMLCanvasElement),
+      flatCanvas: byId('flat-canvas', HTMLCanvasElement),
       reducedMotion: prefersReducedMotion,
-      onChange: onSceneChange,
-    });
-  } catch {
-    scene = null;
-  }
+      onToggle: () => toggle(),
+      onState: (state: SceneState) => {
+        root.dataset['mode'] = state.mode;
+        root.dataset['state'] = state.idle ? 'idle' : 'busy';
+        pill.setMode(state.mode);
+      },
+      onInfo: (text) => pill.setInfo(text),
+    },
+    { season: share.season, color: share.color },
+  );
 
-  let drawFallback = (): void => {};
-  if (!scene) {
-    // A failed WebGL attempt can leave the canvas bound to a dead context; start clean.
-    const fresh = canvas.cloneNode(false) as HTMLCanvasElement;
-    canvas.replaceWith(fresh);
-    canvas = fresh;
-    canvas.style.cursor = 'default';
-    toggle.hidden = true;
-    fallbackNote.hidden = false;
-    drawFallback = () => {
-      if (!current) return;
-      drawFlatQr(canvas, current.qr, palette.ground, palette.background);
-      sceneBox.dataset['mode'] = 'qr';
-      sceneBox.dataset['state'] = 'idle';
-    };
-    new ResizeObserver(() => drawFallback()).observe(canvas);
-    watchPixelRatio(() => drawFallback());
-  }
-
-  const show = (url: string): void => {
-    if (current?.url === url) return;
-    const result = encodeQr(url);
-    if (!result.ok) {
-      showError('too-long');
-      return;
-    }
-    current = { url, qr: result.qr };
-    input.value = url;
-    describe();
-    if (scene) scene.setLink(url, result.qr);
-    else drawFallback();
-    toggle.disabled = false;
-    // First called after `tools` is set up, below.
-    tools.setReady(true);
+  const toggle = (): void => {
+    const to = stage.toggle();
+    if (to === 'qr') ambience.playFold();
+    else if (to === 'tree') ambience.playUnfold();
   };
 
-  const showError = (reason: LinkError | null): void => {
-    error.textContent = reason ? ERROR_TEXT[reason] : '';
-    if (reason) input.setAttribute('aria-invalid', 'true');
-    else input.removeAttribute('aria-invalid');
-  };
-
-  form.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const result = normalizeLink(input.value);
-    if (!result.ok) {
-      showError(result.reason);
-      return;
-    }
-    showError(null);
-    share = { ...share, url: result.url };
-    // replaceState does not fire hashchange; show() runs directly.
-    replaceShareHash(share);
-    show(result.url);
-  });
-
-  const tools = mountCheckTools({
-    getShare: () => share,
-    onSeason: (season) => {
-      share = { ...share, season, color: defaultColor(season) };
+  const link = mountLinkField({
+    form: byId('url-row', HTMLFormElement),
+    input,
+    field,
+    count: byId('count', HTMLElement),
+    onPlant: (url) => {
+      share = { ...share, url };
       replaceShareHash(share);
+      plant(url, true);
     },
-    getQr: () => current?.qr ?? null,
-    scene,
-    qrColors: {
-      light: palette.ground.light,
-      quiet: palette.ground.quiet,
-      dark: palette.ground.dark,
-    },
+    onError: (reason) =>
+      pill.setFieldError(
+        reason === null ? null : reason === 'too-long' ? PILL_TEXT.tooLong : PILL_TEXT.notALink,
+      ),
   });
 
-  const switchMode = (): void => {
-    if (!scene || !current) return;
-    announce = true;
-    status.textContent = '';
-    tools.transition(mode === 'tree' ? 'qr' : 'tree');
-    scene.toggle();
+  /** Show `url` (already normalized and at most 200 characters). */
+  const plant = (url: string, grow: boolean): void => {
+    const result = encodeQr(url);
+    if (!result.ok) return;
+    content = {
+      url,
+      qr: result.qr,
+      cells: classifyModules(result.qr, url, PALETTE.voxel.grassBand),
+    };
+    link.show(url);
+    pill.setFieldError(null);
+    stage.show(content, { season: share.season, color: share.color }, grow);
   };
-  toggle.addEventListener('click', switchMode);
-  canvas.addEventListener('click', switchMode);
 
-  window.addEventListener('hashchange', () => {
-    showError(null);
-    share = readShare();
-    tools.showSeason(share.season);
-    show(share.url);
+  // Seasons and colors.
+  const seasons = mountRadioGroup(
+    byId('seasons', HTMLElement),
+    'tab',
+    SEASONS.map((season) => ({
+      id: season,
+      build: (button) => {
+        const info = PALETTE.seasons[season];
+        button.append(icon(info.icon), el('span', {}, info.label));
+      },
+    })),
+    share.season,
+    (id) => setSeason(id as Season),
+  );
+
+  let colorGroup: RadioGroup | null = null;
+  const buildDots = (): void => {
+    const info = PALETTE.seasons[share.season];
+    dotsLabel.textContent = info.leafLabel;
+    const holder = el('div', { className: 'dot-list' });
+    colorGroup = mountRadioGroup(
+      holder,
+      'dot',
+      info.leaf.options.map((option) => ({
+        id: option.id,
+        build: (button) => {
+          button.setAttribute('aria-label', option.label);
+          button.style.background = option.color;
+        },
+      })),
+      share.color,
+      (id) => setColor(id),
+    );
+    dots.replaceChildren(dotsLabel, ...holder.children);
+  };
+
+  const applyStyle = (): void => {
+    replaceShareHash(share);
+    stage.setStyle({ season: share.season, color: share.color });
+  };
+
+  const setSeason = (season: Season): void => {
+    if (season === share.season) return;
+    share = { ...share, season, color: colorOf.get(season) ?? defaultColor(season) };
+    colorOf.set(season, share.color);
+    ambience.setSeason(season);
+    buildDots();
+    applyStyle();
+  };
+
+  const setColor = (color: string): void => {
+    if (color === share.color || !isColorOf(share.season, color)) return;
+    share = { ...share, color };
+    colorOf.set(share.season, color);
+    applyStyle();
+  };
+
+  // Sound.
+  const syncSound = (): void => {
+    soundButton.setAttribute('aria-pressed', String(ambience.enabled));
+    soundButton.replaceChildren(icon(ambience.enabled ? 'soundOn' : 'soundOff'));
+  };
+  soundButton.addEventListener('click', () => {
+    // Inside the click: browsers start audio only after a user gesture.
+    ambience.setEnabled(!ambience.enabled);
+    syncSound();
+  });
+  syncSound();
+
+  // Save and share.
+  const saved = (result: ImageResult, done: string): void => {
+    if (!result.ok) {
+      pill.flash(PILL_TEXT.saveFailed, 'failed');
+      return;
+    }
+    saveBlob(result.blob, result.fileName);
+    pill.flash(done, 'done');
+  };
+  let working = false;
+  const run = async (action: ShareAction): Promise<void> => {
+    if (working || !content) return;
+    working = true;
+    // What was planted last, even while the field shows an error (design rule).
+    const state = share;
+    const { qr, cells } = content;
+    try {
+      if (action === 'save-qr') {
+        const colors = cellImageColors(
+          cells,
+          flatColors(state.season, state.color),
+          PALETTE.scene.flatLight,
+        );
+        saved(await makeQrImage(qr, state, colors), PILL_TEXT.savedQr);
+      } else if (action === 'save-scene') {
+        // The render holds the page for a moment; let the menu close first.
+        await new Promise((resolve) => window.setTimeout(resolve, 30));
+        saved(await makeSceneImage(stage.scene, state), PILL_TEXT.savedScene);
+      } else {
+        const result = await copyText(shareUrl(state, location.href));
+        if (result.ok) pill.flash(PILL_TEXT.copied, 'done');
+        else pill.flash(PILL_TEXT.copyFailed, 'failed');
+      }
+    } finally {
+      working = false;
+    }
+  };
+  mountShareMenu({
+    button: byId('share', HTMLButtonElement),
+    host: byId('url-row', HTMLFormElement),
+    canSaveScene: () => stage.scene !== null,
+    onAction: (action) => void run(action),
   });
 
-  show(share.url);
+  // The brand goes back to the default link and season.
+  byId('brand', HTMLAnchorElement).addEventListener('click', (event) => {
+    event.preventDefault();
+    applyShare({ url: DEFAULT_LINK, season: 'spring', color: defaultColor('spring') });
+  });
+
+  const applyShare = (next: ShareState): void => {
+    const seasonChanged = next.season !== share.season;
+    share = next;
+    colorOf.set(next.season, next.color);
+    replaceShareHash(share);
+    seasons.select(next.season);
+    ambience.setSeason(next.season);
+    if (seasonChanged) buildDots();
+    else colorGroup?.select(next.color);
+    if (next.url !== content?.url) plant(next.url, true);
+    else stage.setStyle({ season: next.season, color: next.color });
+  };
+
+  window.addEventListener('hashchange', () => applyShare(readShare()));
+
+  buildDots();
+  plant(share.url, true);
 }
 
 function readShare(): ShareState {
-  const { url, season, color } = parseShareHash(location.hash);
-  return { url, season, color };
+  return parseShareHash(location.hash);
 }

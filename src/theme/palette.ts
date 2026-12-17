@@ -134,50 +134,6 @@ export function flatScreenColors(season: Season, colorId: string): Hex[] {
   return [light, PALETTE.scene.background, ...grass, ...leaf];
 }
 
-/**
- * The engine's first single-color shape, kept only until the scene and the screen read
- * the design palette directly (removed with them).
- */
-export interface GroundColors {
-  dark: Hex;
-  light: Hex;
-  quiet: Hex;
-}
-
-export interface TreeColors {
-  trunk: Hex;
-  branch: Hex;
-  leaf: Hex;
-  blossom: Hex;
-  grass: Hex;
-}
-
-export interface Palette {
-  background: Hex;
-  ground: GroundColors;
-  tree: TreeColors;
-}
-
-export function getPalette(): Palette {
-  const spring = PALETTE.seasons.spring;
-  const cherry = leafOption('spring', 'cherry');
-  return {
-    background: PALETTE.scene.background,
-    ground: {
-      dark: cherry.flat[1],
-      light: PALETTE.scene.flatLight,
-      quiet: PALETTE.scene.flatLight,
-    },
-    tree: {
-      trunk: PALETTE.scene.trunk[1],
-      branch: PALETTE.scene.trunk[0],
-      leaf: cherry.shades[1],
-      blossom: cherry.shades[0],
-      grass: spring.grass.blades[1],
-    },
-  };
-}
-
 export function hexToRgb(hex: Hex): [number, number, number] {
   const match = /^#([0-9a-f]{6})$/i.exec(hex);
   if (!match?.[1]) throw new Error(`Not a #rrggbb color: ${hex}`);

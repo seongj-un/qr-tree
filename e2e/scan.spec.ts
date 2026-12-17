@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { SCAN_CASES, scanCase } from '../src/testing/scan-cases';
-import { TRANSITION } from '../src/scene/transition';
+import { MOTION } from '../src/scene/timeline';
 import {
   canvas,
   capture,
@@ -72,7 +72,7 @@ test('a second press mid-transition turns back to the tree, then QR still decode
   const link = scanCase('short');
   await openLink(page, link.input);
   await toggle(page).click();
-  await page.waitForTimeout(TRANSITION.durationMs * 0.3);
+  await page.waitForTimeout(MOTION.foldMs * 0.3);
   await expect(scene(page)).toHaveAttribute('data-state', 'busy');
   await toggle(page).click();
   await waitIdle(page, 'tree');
@@ -155,7 +155,7 @@ test('reduced motion switches in one frame, without the animation', async ({ pag
   // The same count sees the animation once motion is allowed again. Frame time is capped
   // at 250 ms, so the run takes at least durationMs / 250 frames however slow they are.
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  expect(await framesForOneSwitch(page)).toBeGreaterThanOrEqual(TRANSITION.durationMs / 250);
+  expect(await framesForOneSwitch(page)).toBeGreaterThanOrEqual(MOTION.foldMs / 250);
   await waitIdle(page, 'tree');
 });
 

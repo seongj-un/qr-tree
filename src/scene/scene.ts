@@ -1,40 +1,36 @@
 import {
-  Box3,
   Color,
   DirectionalLight,
   HemisphereLight,
+  NoToneMapping,
   OrthographicCamera,
   PCFShadowMap,
   Scene,
-  Vector2,
+  SRGBColorSpace,
   Vector3,
   WebGLRenderer,
 } from 'three';
+import { classifyModules, type Cells } from '../cells';
 import type { QrMatrix } from '../qr';
 import { generateTree } from '../tree/generate';
-import type { Palette } from '../theme/palette';
+import { flatColors, leafOption, PALETTE, type Season } from '../theme/palette';
+import { Board } from './board';
 import {
-  applyView,
-  fitBox,
-  lerpView,
-  topViewSnapped,
-  treeOrientation,
-  VIEW,
-  type View,
-} from './camera';
-import { buildGround, type Ground } from './ground';
-import { watchPixelRatio } from './pixel-ratio';
-import { TransitionState, type Mode } from './transition';
+  applyFrame,
+  extentOf,
+  fitFrame,
+  flatFrameSnapped,
+  lerpFrame,
+  treeFrame,
+  viewQuaternion,
+  type Frame,
+} from './framing';
+import { Fallen, Grass } from './grass';
+import { drawRain, RAIN_SPEED_PX_PER_S } from './rain';
+import { easeInOutCubic, easeInQuad, lerp, seg, SEGMENTS, Timeline, type Mode } from './timeline';
 import { TreeMesh } from './tree-mesh';
 
-export const MAX_PIXEL_RATIO = 2;
-
-/** Placeholder lighting until Apollo-Jun's design; change here. */
-export const LIGHTING = {
-  hemisphere: { sky: '#ffffff', ground: '#b9b4a6', intensity: 1.6 },
-  sun: { color: '#ffffff', intensity: 2.2, direction: [0.55, 1, 0.35] as const },
-  shadowMapSize: 1024,
-} as const;
+export type { Mode } from './timeline';
 
 export interface SceneState {
   /** Where the scene is, or where it is heading while it moves. */
@@ -43,34 +39,70 @@ export interface SceneState {
   idle: boolean;
 }
 
-export interface SceneOptions {
-  palette: Palette;
-  /** Asked at every mode change; true skips the animation. */
-  reducedMotion: () => boolean;
-  onChange?: (state: SceneState) => void;
+export interface SceneStyle {
+  season: Season;
+  /** A color id of `season`. */
+  color: string;
 }
 
+export interface SceneOptions {
+  /** Asked at every change of mode; true skips the animation. */
+  reducedMotion: () => boolean;
+  onChange?: (state: SceneState) => void;
+  /** After every drawn frame, with the transition value t (0 tree, 1 flat QR). */
+  onFrame?: (t: number) => void;
+  /** A 2D canvas laid over the WebGL one, for the autumn rain. */
+  rainCanvas?: HTMLCanvasElement | null;
+}
+
+interface Content {
+  url: string;
+  qr: QrMatrix;
+  cells: Cells;
+  board: Board;
+  grass: Grass;
+  fallen: Fallen;
+  tree: TreeMesh;
+  /** Points that frame the tree view (slab corners, grass height, leaves). */
+  treePoints: Float32Array;
+  /** Corners of the raised blocks, for the flat view while the camera turns. */
+  flatPoints: Float32Array;
+}
+
+const C = PALETTE.camera;
+const { viewQuietZone } = PALETTE.qr;
+/** Grass reaches about this high; the tree view keeps it in frame. */
+const GRASS_TOP = 1.3;
+
 /**
- * Owns the renderer, the voxel ground and tree, and the tree <-> QR transition.
- * Draws only while something moves or after `invalidate()`; never in a loop at rest.
+ * Owns the renderer, the QR slab with its grass, the tree and the tree <-> flat QR
+ * transition. Draws only while something moves or after `invalidate()`; the rain has
+ * its own light loop on a 2D canvas while autumn shows the tree.
  */
 export class QrTreeScene {
   private readonly renderer: WebGLRenderer;
   private readonly scene = new Scene();
   private readonly camera = new OrthographicCamera();
   private readonly sun: DirectionalLight;
-  private readonly transition = new TransitionState();
-  private ground: Ground | null = null;
-  private tree: TreeMesh | null = null;
-  private treeView: View | null = null;
-  private qrView: View | null = null;
+  private readonly timeline = new Timeline();
+  private content: Content | null = null;
+  private style: SceneStyle = { season: 'spring', color: 'cherry' };
+  private pendingStyle: SceneStyle | null = null;
+  private pendingLink: { url: string; qr: QrMatrix; style: SceneStyle } | null = null;
+  private width = 1;
+  private height = 1;
+  private cssWidth = 1;
+  private cssHeight = 1;
+  private dpr = 1;
+  private active = true;
   private frame = 0;
   private lastTime = 0;
-  private idleWaiters: ((mode: Mode) => void)[] = [];
   /** A change is waiting for its final frame before the scene reports idle. */
   private settling = false;
-  private readonly resizeObserver: ResizeObserver;
-  private readonly unwatchPixelRatio: () => void;
+  private idleWaiters: ((mode: Mode) => void)[] = [];
+  private rainFrame = 0;
+  private rainOffset = 0;
+  private rainTime = 0;
   private disposed = false;
 
   /** Throws when WebGL is unavailable; callers fall back to the 2D view. */
@@ -79,110 +111,164 @@ export class QrTreeScene {
     private readonly options: SceneOptions,
   ) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'low-power' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO));
+    this.renderer.setPixelRatio(1);
+    this.renderer.toneMapping = NoToneMapping;
+    this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFShadowMap;
-    this.scene.background = new Color(options.palette.background);
+    this.scene.background = new Color(PALETTE.scene.background);
 
-    const { hemisphere, sun } = LIGHTING;
-    this.scene.add(new HemisphereLight(hemisphere.sky, hemisphere.ground, hemisphere.intensity));
-    this.sun = new DirectionalLight(sun.color, sun.intensity);
+    const L = PALETTE.light;
+    this.scene.add(
+      new HemisphereLight(L.hemisphere.sky, L.hemisphere.ground, L.hemisphere.intensity),
+    );
+    this.sun = new DirectionalLight(L.sun.color, L.sun.intensity);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(LIGHTING.shadowMapSize, LIGHTING.shadowMapSize);
-    this.sun.shadow.bias = -0.0005;
-    this.sun.shadow.normalBias = 0.02;
+    this.sun.shadow.mapSize.set(L.shadow.mapSize, L.shadow.mapSize);
+    this.sun.shadow.radius = L.shadow.radius;
+    this.sun.shadow.bias = L.shadow.bias;
+    this.sun.shadow.normalBias = L.shadow.normalBias;
     this.scene.add(this.sun, this.sun.target);
 
     canvas.addEventListener('webglcontextlost', this.onContextLost);
     canvas.addEventListener('webglcontextrestored', this.onContextRestored);
-    this.resizeObserver = new ResizeObserver(() => this.resize());
-    this.resizeObserver.observe(canvas);
-    this.unwatchPixelRatio = watchPixelRatio(() => this.resize());
   }
 
   get mode(): Mode {
-    return this.transition.mode;
+    return this.timeline.mode;
   }
 
   get moving(): boolean {
-    return this.transition.moving;
+    return this.timeline.moving;
   }
 
-  /** Build the ground and tree for `url`. The current mode is kept. */
-  setLink(url: string, qr: QrMatrix): void {
-    this.clearContent();
-    const { palette } = this.options;
-    const ground = buildGround(qr, palette.ground);
-    const model = generateTree(url, { qrSize: qr.size });
-    const tree = new TreeMesh(model, palette.tree, ground.top);
-    this.scene.add(ground.mesh, tree.group);
-    this.ground = ground;
-    this.tree = tree;
-    this.fitLight(ground.extent, tree.topY);
-    this.updateViews();
+  /** The transition value now: 0 tree, 1 flat QR. */
+  get t(): number {
+    return this.timeline.t;
+  }
+
+  /**
+   * Show `url` in `style`. In the tree view the new tree grows in; in the flat view the
+   * scene turns back to the tree while it grows. While a transition runs, the change waits
+   * for its end. `grow: false` swaps without motion.
+   */
+  setLink(url: string, qr: QrMatrix, style: SceneStyle, grow = true): void {
+    if (this.timeline.moving && this.content) {
+      this.pendingLink = { url, qr, style };
+      this.pendingStyle = null;
+      return;
+    }
+    this.build(url, qr, style);
+    const still = !grow || this.options.reducedMotion();
+    if (still) this.timeline.set('tree', true);
+    else if (this.timeline.t >= 1) this.timeline.set('tree');
+    else this.timeline.intro();
+    this.applyT();
+    this.unsettle();
+  }
+
+  /** Another season or color. Waits for a running transition to end. */
+  setStyle(style: SceneStyle): void {
+    if (this.timeline.moving) {
+      if (this.pendingLink) this.pendingLink.style = style;
+      else this.pendingStyle = style;
+      return;
+    }
+    this.restyle(style);
     this.unsettle();
   }
 
   toggle(): Mode {
-    this.setMode(this.transition.target === 'tree' ? 'qr' : 'tree');
-    return this.transition.target;
+    this.setMode(this.timeline.mode === 'tree' ? 'qr' : 'tree');
+    return this.timeline.mode;
   }
 
   setMode(mode: Mode): void {
-    this.transition.set(mode, this.options.reducedMotion());
+    this.timeline.set(mode, this.options.reducedMotion());
     this.unsettle();
+  }
+
+  /**
+   * The drawing buffer in device pixels, as placed on the page (device-pixels.ts), and
+   * the device pixel ratio for the rain. The buffer is shown 1:1, so the flat QR's
+   * module edges stay on pixel boundaries.
+   */
+  setViewport(width: number, height: number, dpr: number): void {
+    const w = Math.max(1, Math.round(width));
+    const h = Math.max(1, Math.round(height));
+    if (w === this.width && h === this.height && dpr === this.dpr) return;
+    this.width = w;
+    this.height = h;
+    this.dpr = dpr;
+    this.cssWidth = w / dpr;
+    this.cssHeight = h / dpr;
+    this.renderer.setSize(w, h, false);
+    const rain = this.options.rainCanvas;
+    if (rain) {
+      rain.width = w;
+      rain.height = h;
+    }
+    this.invalidate();
+  }
+
+  /** Stop drawing while the stage shows something else (the 2D code on a small stage). */
+  setActive(active: boolean): void {
+    if (active === this.active) return;
+    this.active = active;
+    if (active) this.unsettle();
+    else this.stopRain();
   }
 
   /** Resolves once the scene is at rest and its final frame has been drawn. */
   whenIdle(): Promise<Mode> {
-    if (!this.settling) return Promise.resolve(this.transition.mode);
+    if (!this.settling) return Promise.resolve(this.timeline.mode);
     return new Promise((resolve) => this.idleWaiters.push(resolve));
   }
 
-  /** Draw one frame soon (after a resize or a color change). */
+  /** Draw one frame soon. */
   invalidate(): void {
     if (this.frame !== 0 || this.disposed) return;
     this.lastTime = performance.now();
     this.frame = requestAnimationFrame(this.tick);
   }
 
-  /** Draw again at the canvas's current size and pixel ratio. */
-  resize(): void {
-    this.invalidate();
-  }
-
   /**
    * Draw the standing tree once into a square image of `size` px (smaller if the GPU
-   * cannot draw that large), whatever the screen shows now. The frame is drawn on the
-   * page's own canvas, copied, and the screen frame is drawn again in the same task,
-   * so the browser never shows the export frame. Returns null without a tree or with
-   * a lost WebGL context.
+   * cannot draw that large), with the autumn rain, whatever the screen shows now. The
+   * frame is drawn on the page's own canvas, copied, and the screen frame is drawn
+   * again in the same task, so the browser never shows the export frame. Returns null
+   * without content or with a lost WebGL context.
    */
   renderTreeImage(size: number): HTMLCanvasElement | null {
     const gl = this.renderer.getContext();
-    if (!this.ground || !this.tree || gl.isContextLost()) return null;
+    if (!this.content || gl.isContextLost()) return null;
     const limit = Math.min(
       gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) as number,
       ...(gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array),
     );
     const side = Math.max(1, Math.min(Math.round(size), limit));
-    const view = this.treeViewFor(1);
     const out = document.createElement('canvas');
     out.width = side;
     out.height = side;
     const ctx = out.getContext('2d');
-    if (!view || !ctx) return null;
+    if (!ctx) return null;
 
-    this.renderer.setPixelRatio(1);
+    const t = this.timeline.t;
+    this.setPartsT(0);
     this.renderer.setSize(side, side, false);
-    this.tree.setFold(0);
-    this.ground.material.flat = 0;
-    applyView(this.camera, view, 1, this.cameraDistance());
+    this.aim(0, side, side, false);
     this.renderer.render(this.scene, this.camera);
     ctx.drawImage(this.canvas, 0, 0);
+    if (PALETTE.seasons[this.style.season].particles.kind === 'rain') {
+      // The rain as it looks on a 900 px wide stage, scaled to the image.
+      const scale = side / 900;
+      ctx.scale(scale, scale);
+      drawRain(ctx, 900, 900, { seed: 7 });
+    }
 
-    // Back to the screen: force a resize to the canvas's own size and redraw now.
-    this.sizeKey = '';
+    // Back to the screen, in the same task.
+    this.renderer.setSize(this.width, this.height, false);
+    this.setPartsT(t);
     this.draw();
     return out;
   }
@@ -191,12 +277,112 @@ export class QrTreeScene {
     this.disposed = true;
     cancelAnimationFrame(this.frame);
     this.frame = 0;
-    this.resizeObserver.disconnect();
-    this.unwatchPixelRatio();
+    this.stopRain();
     this.canvas.removeEventListener('webglcontextlost', this.onContextLost);
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
     this.clearContent();
     this.renderer.dispose();
+  }
+
+  private build(url: string, qr: QrMatrix, style: SceneStyle): void {
+    this.clearContent();
+    this.style = style;
+    const cells = classifyModules(qr, url, PALETTE.voxel.grassBand);
+    const season = PALETTE.seasons[style.season];
+    const option = leafOption(style.season, style.color);
+    const board = new Board(cells, url, flatColors(style.season, style.color));
+    const grass = new Grass(cells, url, season);
+    const fallen = new Fallen(cells.size, url, season, option.shades);
+    const model = generateTree(url, { qrSize: qr.size });
+    const tree = new TreeMesh(model, cells, url, option.shades);
+    this.scene.add(board.group, grass.mesh, fallen.mesh, tree.group);
+
+    const flatHalf = cells.size / 2;
+    const flatPoints: number[] = [];
+    for (const x of [-flatHalf, flatHalf]) {
+      for (const z of [-flatHalf, flatHalf]) flatPoints.push(x, PALETTE.voxel.foldBlockHeight, z);
+    }
+    this.content = {
+      url,
+      qr,
+      cells,
+      board,
+      grass,
+      fallen,
+      tree,
+      treePoints: new Float32Array([...board.framePoints(GRASS_TOP), ...tree.framePoints()]),
+      flatPoints: new Float32Array(flatPoints),
+    };
+    this.fitLight(cells.size);
+  }
+
+  private restyle(style: SceneStyle): void {
+    const content = this.content;
+    this.style = style;
+    if (!content) return;
+    const season = PALETTE.seasons[style.season];
+    const option = leafOption(style.season, style.color);
+    content.board.setFlatColors(flatColors(style.season, style.color));
+    content.tree.setShades(option.shades);
+    // Grass and fallen leaves differ per season (tips, counts): rebuild them.
+    this.scene.remove(content.grass.mesh, content.fallen.mesh);
+    content.grass.dispose();
+    content.fallen.dispose();
+    content.grass = new Grass(content.cells, content.url, season);
+    content.fallen = new Fallen(content.cells.size, content.url, season, option.shades);
+    this.scene.add(content.grass.mesh, content.fallen.mesh);
+    this.applyT();
+  }
+
+  private clearContent(): void {
+    const content = this.content;
+    if (!content) return;
+    this.scene.remove(
+      content.board.group,
+      content.grass.mesh,
+      content.fallen.mesh,
+      content.tree.group,
+    );
+    content.board.dispose();
+    content.grass.dispose();
+    content.fallen.dispose();
+    content.tree.dispose();
+    this.content = null;
+  }
+
+  private setPartsT(t: number): void {
+    const content = this.content;
+    if (!content) return;
+    content.board.setT(t);
+    content.grass.setT(t);
+    content.fallen.setT(t);
+    content.tree.setT(t);
+  }
+
+  private applyT(): void {
+    this.setPartsT(this.timeline.t);
+  }
+
+  /** Point the camera for transition value t on a `w` x `h` buffer. */
+  private aim(t: number, w: number, h: number, lift = true): void {
+    const content = this.content;
+    if (!content) return;
+    const turn = easeInOutCubic(seg(t, ...SEGMENTS.camera));
+    const q = viewQuaternion(
+      lerp(C.tree.azimuthDeg, C.flat.azimuthDeg, turn),
+      lerp(C.tree.elevationDeg, C.flat.elevationDeg, turn),
+    );
+    const aspect = w / h;
+    const n = content.cells.size;
+    const tree = treeFrame(extentOf(content.treePoints, q), aspect, C.tree.fill, lift);
+    let frame: Frame;
+    if (turn >= 1) {
+      frame = flatFrameSnapped(n, viewQuietZone, w, h);
+    } else {
+      const flat = fitFrame(extentOf(content.flatPoints, q), aspect, n / (n + 2 * viewQuietZone));
+      frame = lerpFrame(tree, flat, turn);
+    }
+    applyFrame(this.camera, q, frame, aspect);
   }
 
   private readonly tick = (time: number): void => {
@@ -204,19 +390,41 @@ export class QrTreeScene {
     // Follow the clock on slow devices, but cap a long gap (a tab coming back) at a few frames.
     const dt = Math.min(250, Math.max(0, time - this.lastTime));
     this.lastTime = time;
-    if (this.transition.moving) this.transition.step(dt);
+    if (this.timeline.moving) {
+      this.timeline.step(dt);
+      this.applyT();
+    }
+    if (!this.timeline.moving) this.applyPending();
     this.draw();
-    if (this.transition.moving) {
+    if (this.timeline.moving) {
       this.frame = requestAnimationFrame(this.tick);
       return;
     }
+    this.updateRain();
     if (!this.settling) return;
     this.settling = false;
     this.emit();
     const waiters = this.idleWaiters;
     this.idleWaiters = [];
-    for (const resolve of waiters) resolve(this.transition.mode);
+    for (const resolve of waiters) resolve(this.timeline.mode);
   };
+
+  /** Run a link or style change that waited for the transition to end. */
+  private applyPending(): void {
+    const link = this.pendingLink;
+    const style = this.pendingStyle;
+    this.pendingLink = null;
+    this.pendingStyle = null;
+    if (link) {
+      this.build(link.url, link.qr, link.style);
+      if (this.options.reducedMotion()) this.timeline.set('tree', true);
+      else if (this.timeline.t >= 1) this.timeline.set('tree');
+      else this.timeline.intro();
+      this.applyT();
+    } else if (style) {
+      this.restyle(style);
+    }
+  }
 
   /** Report "not idle" now and "idle" after the frame that shows the result. */
   private unsettle(): void {
@@ -226,106 +434,77 @@ export class QrTreeScene {
   }
 
   private draw(): void {
-    // Every frame uses the size the canvas has now, so no frame is drawn stretched.
-    if (this.syncSize()) this.updateViews();
-    const { fold, camera, flat } = this.transition.phases();
-    this.tree?.setFold(fold);
-    if (this.ground) this.ground.material.flat = flat;
-    if (this.treeView && this.qrView) {
-      applyView(
-        this.camera,
-        lerpView(this.treeView, this.qrView, camera),
-        this.aspect(),
-        this.cameraDistance(),
-      );
-    }
+    if (!this.active || !this.content) return;
+    const t = this.timeline.t;
+    this.aim(t, this.width, this.height);
     this.renderer.render(this.scene, this.camera);
+    this.drawRainFrame();
+    this.options.onFrame?.(t);
   }
 
-  private readonly bufferSize = new Vector2();
-  private sizeKey = '';
-
-  /** Match the drawing buffer to the canvas's CSS size; true when it changed. */
-  private syncSize(): boolean {
-    const width = Math.max(1, this.canvas.clientWidth);
-    const height = Math.max(1, this.canvas.clientHeight);
-    const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
-    const key = `${width}x${height}@${ratio}`;
-    if (key === this.sizeKey) return false;
-    this.sizeKey = key;
-    this.renderer.setPixelRatio(ratio);
-    this.renderer.setSize(width, height, false);
-    return true;
+  private rainAlpha(): number {
+    if (PALETTE.seasons[this.style.season].particles.kind !== 'rain') return 0;
+    return 1 - easeInQuad(seg(this.timeline.t, ...SEGMENTS.fallen));
   }
 
-  /** Aspect of the drawing buffer (whole pixels), which is what the camera must match. */
-  private aspect(): number {
-    const size = this.renderer.getDrawingBufferSize(this.bufferSize);
-    return Math.max(1, size.x) / Math.max(1, size.y);
+  private drawRainFrame(): void {
+    const canvas = this.options.rainCanvas;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const alpha = this.active ? this.rainAlpha() : 0;
+    if (alpha <= 0) return;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    drawRain(ctx, this.cssWidth, this.cssHeight, { alpha, offset: this.rainOffset });
   }
 
-  private cameraDistance(): number {
-    const extent = this.ground?.extent ?? 50;
-    const top = this.tree?.topY ?? 0;
-    return (extent + top) * 2;
+  /** Keep the rain falling while autumn shows the tree; a still picture with reduced motion. */
+  private updateRain(): void {
+    const falling =
+      this.active && this.rainAlpha() > 0 && !this.timeline.moving && !this.options.reducedMotion();
+    if (!falling) {
+      this.stopRain();
+      return;
+    }
+    if (this.rainFrame !== 0) return;
+    this.rainTime = performance.now();
+    this.rainFrame = requestAnimationFrame(this.rainTick);
   }
 
-  /** Frame the ground and the standing tree from the tree angle. */
-  private treeViewFor(aspect: number): View | null {
-    if (!this.ground || !this.tree) return null;
-    const half = this.ground.extent / 2;
-    const groundBox = new Box3(
-      new Vector3(-half, 0, -half),
-      new Vector3(half, this.ground.top, half),
-    );
-    return fitBox([groundBox, this.tree.bounds()], treeOrientation(), aspect, VIEW.treeMargin);
+  private readonly rainTick = (time: number): void => {
+    this.rainFrame = 0;
+    if (this.frame !== 0 || this.timeline.moving) return; // the scene loop draws it
+    const dt = Math.min(100, Math.max(0, time - this.rainTime));
+    this.rainTime = time;
+    this.rainOffset = (this.rainOffset + (RAIN_SPEED_PX_PER_S * dt) / 1000) % 1e6;
+    this.drawRainFrame();
+    this.updateRain();
+  };
+
+  private stopRain(): void {
+    cancelAnimationFrame(this.rainFrame);
+    this.rainFrame = 0;
+    this.drawRainFrame();
   }
 
-  private updateViews(): void {
-    if (!this.ground || !this.tree) return;
-    this.treeView = this.treeViewFor(this.aspect());
-    const size = this.renderer.getDrawingBufferSize(this.bufferSize);
-    this.qrView = topViewSnapped(
-      this.ground.extent,
-      this.ground.top,
-      Math.max(1, size.x),
-      Math.max(1, size.y),
-      VIEW.qrMargin,
-    );
-  }
-
-  private fitLight(extent: number, top: number): void {
-    const radius = Math.hypot(extent / 2, extent / 2, top);
-    const [x, y, z] = LIGHTING.sun.direction;
-    const dir = new Vector3(x, y, z).normalize();
-    this.sun.position.copy(dir.multiplyScalar(radius * 2));
-    this.sun.target.position.set(0, top / 3, 0);
+  private fitLight(size: number): void {
+    const [x, y, z] = PALETTE.light.sun.direction;
+    this.sun.position.copy(new Vector3(x, y, z).normalize().multiplyScalar(150));
+    this.sun.target.position.set(0, 0, 0);
     const cam = this.sun.shadow.camera;
-    cam.left = -radius;
-    cam.right = radius;
-    cam.top = radius;
-    cam.bottom = -radius;
-    cam.near = 0.1;
-    cam.far = radius * 4;
+    cam.left = -size;
+    cam.right = size;
+    cam.top = size;
+    cam.bottom = -size;
+    cam.near = 1;
+    cam.far = 400;
     cam.updateProjectionMatrix();
     this.sun.shadow.needsUpdate = true;
   }
 
-  private clearContent(): void {
-    if (this.ground) {
-      this.scene.remove(this.ground.mesh);
-      this.ground.dispose();
-      this.ground = null;
-    }
-    if (this.tree) {
-      this.scene.remove(this.tree.group);
-      this.tree.dispose();
-      this.tree = null;
-    }
-  }
-
   private emit(): void {
-    this.options.onChange?.({ mode: this.transition.mode, idle: !this.settling });
+    this.options.onChange?.({ mode: this.timeline.mode, idle: !this.settling });
   }
 
   private readonly onContextLost = (event: Event): void => {
