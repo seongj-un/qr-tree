@@ -39,7 +39,9 @@ export function buildGround(qr: QrMatrix, colors: GroundColors, options = DEFAUL
   const mesh = new InstancedMesh(geometry, material, extent * extent);
   mesh.name = 'ground';
   mesh.receiveShadow = true;
-  mesh.castShadow = true;
+  // Flush blocks cannot shade each other; skip up to 34k blocks in the shadow pass.
+  mesh.castShadow =
+    new Set([options.darkHeight, options.lightHeight, options.quietHeight]).size > 1;
 
   const kinds: CellKind[] = [];
   const matrix = new Matrix4();
