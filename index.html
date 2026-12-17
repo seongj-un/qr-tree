@@ -33,6 +33,20 @@
         <button id="mode-toggle" type="button" disabled>QR 코드로 보기</button>
         <output id="scene-status" class="scene-status"></output>
       </div>
+      <!-- Temporary controls for the modules of this step; the screen design replaces them. -->
+      <div class="check-tools" role="group" aria-label="저장과 소리">
+        <label for="season-select">계절</label>
+        <select id="season-select">
+          <option value="spring">봄</option>
+          <option value="summer">여름</option>
+          <option value="autumn">가을</option>
+        </select>
+        <button id="sound-toggle" type="button">배경음 켜기</button>
+        <button id="save-qr" type="button" disabled>QR 이미지 저장</button>
+        <button id="save-scene" type="button" disabled>장면 이미지 저장</button>
+        <button id="copy-link" type="button" disabled>공유 링크 복사</button>
+        <output id="tool-status" class="tool-status"></output>
+      </div>
       <p id="fallback-note" class="fallback-note" hidden>
         이 브라우저에서는 3D 화면을 쓸 수 없어서 QR 코드만 보여 드려요.
       </p>

@@ -43,8 +43,22 @@ body {
   padding: 6px 8px;
 }
 
+.check-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.tool-status {
+  flex-basis: 100%;
+  min-height: 1.25em;
+}
+
 .link-form button,
-.scene-controls button {
+.scene-controls button,
+.check-tools button,
+.check-tools select {
   font: inherit;
   padding: 6px 12px;
 }
